@@ -1,0 +1,38 @@
+[
+ {
+  "file": "bottle_dotmatrix",
+  "source": "real photo supplied by the user (never used for training)",
+  "lines": [
+   "M 17/06/26 ST 183.81 RS 1205 01:3x",
+   "E 16/12/27 1.5L F7 B 1207-1210"
+  ],
+  "fields": [
+   {
+    "kind": "mfg",
+    "value": "2026-06-17"
+   },
+   {
+    "kind": "exp",
+    "value": "2027-12-16"
+   }
+  ]
+ },
+ {
+  "file": "bottle_dotmatrix_webcam_sim",
+  "source": "the same real photo shown to a simulated 1280x720 webcam (blur + sensor noise), captured through the guide frame",
+  "lines": [
+   "M 17/06/26 ST 183.81 RS 1205 01:3x",
+   "E 16/12/27 1.5L F7 B 1207-1210"
+  ],
+  "fields": [
+   {
+    "kind": "mfg",
+    "value": "2026-06-17"
+   },
+   {
+    "kind": "exp",
+    "value": "2027-12-16"
+   }
+  ]
+ }
+]

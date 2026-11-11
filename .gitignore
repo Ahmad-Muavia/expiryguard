@@ -1,0 +1,12 @@
+node_modules
+dist
+public/tesseract
+public/ort
+*.log
+training/testdata
+training/runs
+training/runs_*.log
+__pycache__
+training/.tess-cache
+training/fullscenes
+training/realtest/web

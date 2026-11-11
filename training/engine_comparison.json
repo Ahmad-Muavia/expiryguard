@@ -1,0 +1,89 @@
+{
+ "real photos": {
+  "Tesseract": {
+   "dates": 4,
+   "correct": 0,
+   "user-choice": 0,
+   "wrong": 0,
+   "missed": 4,
+   "usable dates %": 0
+  },
+  "Trained model": {
+   "dates": 4,
+   "correct": 4,
+   "user-choice": 0,
+   "wrong": 0,
+   "missed": 0,
+   "usable dates %": 100
+  },
+  "Auto (both)": {
+   "dates": 4,
+   "correct": 4,
+   "user-choice": 0,
+   "wrong": 0,
+   "missed": 0,
+   "usable dates %": 100
+  }
+ },
+ "close-ups of date codes": {
+  "Tesseract": {
+   "dates": 372,
+   "correct": 74,
+   "user-choice": 20,
+   "wrong": 19,
+   "missed": 259,
+   "usable dates %": 25.3
+  },
+  "Trained model": {
+   "dates": 372,
+   "correct": 276,
+   "user-choice": 45,
+   "wrong": 16,
+   "missed": 35,
+   "usable dates %": 86.3
+  },
+  "Auto (both)": {
+   "dates": 372,
+   "correct": 277,
+   "user-choice": 45,
+   "wrong": 17,
+   "missed": 33,
+   "usable dates %": 86.6
+  }
+ },
+ "whole-product photos": {
+  "Tesseract": {
+   "dates": 141,
+   "correct": 18,
+   "user-choice": 4,
+   "wrong": 5,
+   "missed": 114,
+   "names": 75,
+   "full name": 30,
+   "usable dates %": 15.6,
+   "full name %": 40
+  },
+  "Trained model": {
+   "dates": 141,
+   "correct": 107,
+   "user-choice": 19,
+   "wrong": 1,
+   "missed": 14,
+   "names": 75,
+   "full name": 58,
+   "usable dates %": 89.4,
+   "full name %": 77.3
+  },
+  "Auto (both)": {
+   "dates": 141,
+   "correct": 108,
+   "user-choice": 19,
+   "wrong": 3,
+   "missed": 11,
+   "names": 75,
+   "full name": 58,
+   "usable dates %": 90.1,
+   "full name %": 77.3
+  }
+ }
+}

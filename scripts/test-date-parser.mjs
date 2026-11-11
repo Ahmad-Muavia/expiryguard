@@ -1,0 +1,257 @@
+// Quick regression tests for the date parser: `npm run test:parser`
+import { parseText, parseOcrLines } from '../src/services/dateParser.js';
+
+let failures = 0;
+function check(name, cond, detail) {
+  if (cond) console.log(`  ok   ${name}`);
+  else {
+    failures++;
+    console.log(`  FAIL ${name}`, detail ?? '');
+  }
+}
+const field = (r, type) => {
+  const c = r.candidates.find((x) => x.id === r.fields[type]);
+  if (!c) return null;
+  return c.selected === null ? { ambiguous: c.interpretations.map((i) => i.value) } : c.interpretations[c.selected].value;
+};
+
+console.log('Labelled numeric dates');
+let r = parseText('MFG: 12/05/2025\nEXP: 11/05/2027');
+check('mfg read day-first by default', field(r, 'mfg') === '2025-05-12', field(r, 'mfg'));
+check('exp read day-first by default', field(r, 'exp') === '2027-05-11', field(r, 'exp'));
+check('month-first reading still offered', r.candidates[0].interpretations.length === 2 && r.candidates[0].dayFirstDefault, r.candidates[0]);
+
+console.log('Ambiguity resolved by other date on label');
+r = parseText('MFG: 25/05/2025\nEXP: 11/05/2027');
+check('mfg DMY', field(r, 'mfg') === '2025-05-25', field(r, 'mfg'));
+check('exp inferred DMY', field(r, 'exp') === '2027-05-11', field(r, 'exp'));
+check('resolvedBy set', !!r.candidates[1].resolvedBy);
+
+console.log('ISO + text formats');
+r = parseText('Best Before 2026-06-12\nPacked on 12 JUN 2025');
+check('bb iso', field(r, 'bb') === '2026-06-12', field(r, 'bb'));
+check('pkd text', field(r, 'pkd') === '2025-06-12', field(r, 'pkd'));
+
+r = parseText('USE BY JUNE 12, 2026');
+check('MMM DD, YYYY', field(r, 'exp') === '2026-06-12', field(r, 'exp'));
+
+r = parseText('EXP JUN 2026');
+check('MMM YYYY month precision', field(r, 'exp') === '2026-06', field(r, 'exp'));
+
+r = parseText('EXP. 06/2027  MFG. 01/2025');
+check('MM/YYYY exp', field(r, 'exp') === '2027-06', field(r, 'exp'));
+check('MM/YYYY mfg', field(r, 'mfg') === '2025-01', field(r, 'mfg'));
+
+r = parseText('EXP 06/27');
+check('MM/YY labelled', field(r, 'exp') === '2027-06', field(r, 'exp'));
+r = parseText('Price 12.50');
+check('unlabelled 12.50 ignored', r.candidates.length === 0, r.candidates);
+
+r = parseText('DOM 2025.03.14 EXPIRY DATE 2027.03.13');
+check('YYYY.MM.DD dom', field(r, 'mfg') === '2025-03-14', field(r, 'mfg'));
+check('YYYY.MM.DD exp', field(r, 'exp') === '2027-03-13', field(r, 'exp'));
+
+console.log('OCR noise');
+r = parseText('EXP:12/O6/2O26');
+check('O->0 fix', !!field(r, 'exp')?.ambiguous || field(r, 'exp'), field(r, 'exp'));
+r = parseText('BEST BEFORE 15 0CT 2026');
+check('0CT fix', field(r, 'bb') === '2026-10-15', field(r, 'bb'));
+r = parseText('EXPORTED BY ACME 2026');
+check('EXPORT not a label', r.fields.exp === null);
+
+console.log('Dot-matrix bottle codes');
+r = parseText('M 17/06/26 ST 183.81 RS 1205 01:34\nE 16/12/27 1.5L F7 B 1207-1210');
+check('M label', field(r, 'mfg') === '2026-06-17', field(r, 'mfg'));
+check('E label', field(r, 'exp') === '2027-12-16', field(r, 'exp'));
+check('B batch not a date', r.candidates.length === 2, r.candidates.map((c) => c.raw));
+r = parseText('W AT/06/26 ST 483 84 RS 1205');
+check('AT/06/26 corrected to 17/06/26', r.candidates[0]?.interpretations[0].value === '2026-06-17', r.candidates);
+check('correction flagged', r.candidates[0]?.corrected && r.candidates[0]?.lowConfidence);
+r = parseText('PRICE A5/B0/CD');
+check('nonsense not corrected', r.candidates.length === 0, r.candidates);
+r = parseText('Made in USA 2025');
+check('no false labels', r.candidates.length === 0 && r.fields.mfg === null);
+
+console.log('MFG before EXP resolves ambiguity');
+r = parseText('MFG 2026-03-01\nEXP 02/04/2026');
+// 02/04/2026 = 2 Apr (after) or Feb 4 (before mfg) -> must be 2 Apr
+check('exp resolved by mfg', field(r, 'exp') === '2026-04-02', field(r, 'exp'));
+
+console.log('No expiry');
+r = parseText('Organic Green Tea\nNet wt 100g');
+check('no exp', r.fields.exp === null && r.warnings.some((w) => /No expiry/.test(w)));
+check('name guess', r.productNameGuess === 'Organic Green Tea', r.productNameGuess);
+
+console.log('Column layout using bounding boxes');
+const w = (text, x0, y0, conf = 90) => ({ text, confidence: conf, bbox: { x0, y0, x1: x0 + text.length * 10, y1: y0 + 20 } });
+r = parseOcrLines([
+  { words: [w('MFG', 0, 0), w('EXP', 200, 0)] },
+  { words: [w('01/2025', 0, 30), w('12/2026', 200, 30, 40)] },
+]);
+check('col mfg', field(r, 'mfg') === '2025-01', field(r, 'mfg'));
+check('col exp', field(r, 'exp') === '2026-12', field(r, 'exp'));
+check('low confidence flagged', r.candidates[1].lowConfidence === true);
+
+console.log('Pakistani label formats');
+r = parseText('Mfg. Date: 01-2025\nExp. Date: 12-2027');
+check('DRAP MM-YYYY mfg', field(r, 'mfg') === '2025-01', field(r, 'mfg'));
+check('DRAP MM-YYYY exp', field(r, 'exp') === '2027-12', field(r, 'exp'));
+r = parseText('MFG.DATE 02/06/28 BEST BY 01/07/28 250 G');
+check('MFG.DATE + BEST BY mfg', field(r, 'mfg') === '2028-06-02', field(r, 'mfg'));
+check('MFG.DATE + BEST BY bb', field(r, 'bb') === '2028-07-01', field(r, 'bb'));
+r = parseText('E 27-APR-2025 2V8-264 B.NO 9ER12P');
+check('single-letter E + month name', field(r, 'exp') === '2025-04-27', field(r, 'exp'));
+r = parseText('M 22APR29');
+check('single-letter M + DDMMMYY', field(r, 'mfg') === '2029-04-22', field(r, 'mfg'));
+r = parseText('EXP 170626 L2 14:22');
+check('compact DDMMYY after label', field(r, 'exp') === '2026-06-17', field(r, 'exp'));
+r = parseText('L 170626');
+check('compact without date label ignored', r.candidates.length === 0, r.candidates);
+r = parseText('PKD: 25-12-21\nBEST BEFORE 24-12-22');
+check('PKD + BEST BEFORE', field(r, 'pkd') === '2021-12-25' && field(r, 'bb') === '2022-12-24', [field(r, 'pkd'), field(r, 'bb')]);
+r = parseText('MFD. JUL-20\nBEST BEFORE: SEP-20');
+check('MMM-YY month precision', field(r, 'mfg') === '2020-07' && field(r, 'bb') === '2020-09', [field(r, 'mfg'), field(r, 'bb')]);
+r = parseText('Packing Date: 12-01-2026\nExpiry Date: 11-01-2028');
+check('ambiguous pair read day-first', field(r, 'pkd') === '2026-01-12' && field(r, 'exp') === '2028-01-11', [field(r, 'pkd'), field(r, 'exp')]);
+check('day-first default explained', /Pakistan/.test(r.candidates[0].resolvedBy || ''), r.candidates[0].resolvedBy);
+r = parseText('Retail Price Rs. 50/- B 1207-1210 ST 183.81 01:34');
+check('prices, batch and time are not dates', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+r = parseText('MFG: JAN 2026 EXP: JUL 2027');
+check('oil MMM YYYY pair', field(r, 'mfg') === '2026-01' && field(r, 'exp') === '2027-07', [field(r, 'mfg'), field(r, 'exp')]);
+r = parseText('USE BEFORE 11.2027');
+check('MM.YYYY use before', field(r, 'exp') === '2027-11', field(r, 'exp'));
+
+
+r = parseText('MFD.06.2029 EXP 07.2029');
+check('label directly followed by "." then MM.YYYY', field(r, 'mfg') === '2029-06' && field(r, 'exp') === '2029-07', [field(r, 'mfg'), field(r, 'exp')]);
+r = parseText('M 17/ 11/2025 REG NO 433234');
+check('single-letter label with stray OCR space', field(r, 'mfg') === '2025-11-17', field(r, 'mfg'));
+r = parseText('MFG EXP\n2028-11-20 2029-05-21');
+check('column layout pairs dates with labels in order', field(r, 'mfg') === '2028-11-20' && field(r, 'exp') === '2029-05-21', [field(r, 'mfg'), field(r, 'exp')]);
+
+r = parseText('MANUFACTURED ON: FE3-26 EXP AU6-27');
+check('month look-alikes FE3/AU6 in date context', field(r, 'mfg') === '2026-02' && field(r, 'exp') === '2027-08', [field(r, 'mfg'), field(r, 'exp')]);
+r = parseText('FE3 SALE');
+check('look-alike fix only before a year', r.candidates.length === 0, r.candidates);
+
+console.log('International formats: every separator, US / global / Asian order, month spellings');
+const anyField = (r) => field(r, 'exp') ?? field(r, 'bb') ?? field(r, 'mfg');
+const intl = [
+  ['EXP 16/11/2027', '2027-11-16'], ['EXP 16-11-2027', '2027-11-16'], ['EXP 16.11.2027', '2027-11-16'],
+  ['EXP 16 11 2027', '2027-11-16'], ['EXP 16 11 27', '2027-11-16'], ['EXP 11/16/2027', '2027-11-16'],
+  ['EXP 11-16-27', '2027-11-16'], ['EXP 2027.11.16', '2027-11-16'], ['EXP 2027 11 16', '2027-11-16'],
+  ['EXP 2027/11/16', '2027-11-16'], ['EXP 20271116', '2027-11-16'],
+  ['EXP 16 NOV 2027', '2027-11-16'], ['EXP 16 Nov 2027', '2027-11-16'], ['EXP 16 nov 2027', '2027-11-16'],
+  ['EXP 16 NOVEMBER 2027', '2027-11-16'], ['EXP 16 November 2027', '2027-11-16'], ['exp 16 november 2027', '2027-11-16'],
+  ['EXP 16-Nov-27', '2027-11-16'], ['EXP 16.nov.2027', '2027-11-16'], ['EXP 16/NOV/2027', '2027-11-16'],
+  ['EXP 16NOV27', '2027-11-16'],
+  ['Best if used by NOV 16 27', '2027-11-16'], ['BEST BY Nov 16, 2027', '2027-11-16'], ['Use by November 6, 2027', '2027-11-06'],
+  ['EXP 2027 NOV 16', '2027-11-16'], ['EXP 2027-Nov-16', '2027-11-16'],
+  ['EXP NOV 2027', '2027-11'], ['EXP Nov-27', '2027-11'], ['EXP november 2027', '2027-11'], ['EXP 11/2027', '2027-11'],
+  ['EXP 11 2027', '2027-11'], ['EXP 2027-11', '2027-11'], ["EXP NOV'27", '2027-11'], ['EXP Nov, 2027', '2027-11'],
+  ['BEST IF USED BY:\nAUG 28 26\n06:34:03\n0175880/99B02265', '2026-08-28'],
+  ['BEST BEFORE END\nJUL 2009', '2009-07'],
+];
+for (const [text, want] of intl) {
+  r = parseText(text);
+  check(`${JSON.stringify(text).slice(0, 40)} -> ${want}`, anyField(r) === want, anyField(r));
+}
+r = parseText('EXP 05/06/2027');
+check('DD/MM vs MM/DD: day-first when both are valid', field(r, 'exp') === '2027-06-05', field(r, 'exp'));
+r = parseText('MFG 02/13/2026 EXP 05/06/2027');
+check('...but month-first evidence on the label still wins', field(r, 'exp') === '2027-05-06', field(r, 'exp'));
+r = parseText('L 12 34 56 RS 120');
+check('unlabelled number groups are not dates', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+console.log('Common sense: no labels printed');
+const today = '2026-11-10';
+r = parseText('22/12/2024\n22/12/2026', { today });
+check('two unlabelled dates: earlier = MFG, later = EXP', field(r, 'mfg') === '2024-12-22' && field(r, 'exp') === '2026-12-22', [field(r, 'mfg'), field(r, 'exp')]);
+check('...flagged as assumed', r.candidates.every((c) => c.labelAssumed) && r.warnings.some((x) => /No labels were printed/.test(x)), r.warnings);
+r = parseText('15/03/2027  10/09/2026', { today });
+check('order on the pack does not matter, the older date is MFG', field(r, 'mfg') === '2026-09-10' && field(r, 'exp') === '2027-03-15', [field(r, 'mfg'), field(r, 'exp')]);
+r = parseText('L: 4035\n08/07/2021\n08/01/2023', { today });
+check('ambiguous DD/MM dates: roles assigned, read day-first', field(r, 'mfg') === '2021-07-08' && field(r, 'exp') === '2023-01-08', [field(r, 'mfg'), field(r, 'exp')]);
+r = parseText('05/06/2027\n06/05/2027', { today });
+check('cannot tell which is older: nothing assumed', !r.fields.mfg && !r.fields.exp, r.fields);
+r = parseText('MFG 25/01/2026\n29/07/2026', { today });
+check('one labelled MFG + unlabelled later date = EXP', field(r, 'exp') === '2026-07-29', field(r, 'exp'));
+r = parseText('EXP 29/07/2027\n13/01/2026', { today });
+check('one labelled EXP + unlabelled earlier date = MFG', field(r, 'mfg') === '2026-01-13', field(r, 'mfg'));
+r = parseText('MFG 10/01/2026\n09/07/2026', { today });
+check('which is later depends on DD/MM vs MM/DD: not assumed', !r.fields.exp, field(r, 'exp'));
+r = parseText('16/12/2027', { today });
+check('a lone unlabelled date is taken as the expiry date', field(r, 'exp') === '2027-12-16' && r.candidates[0].labelAssumed, field(r, 'exp'));
+r = parseText('MFG 17/06/26  EXP 16/12/27', { today });
+check('labelled dates are never re-assigned', field(r, 'mfg') === '2026-06-17' && !r.candidates.some((c) => c.labelAssumed));
+
+console.log('Common sense: no year printed');
+r = parseText('BEST BEFORE 18 DEC', { today });
+check('no year: this year', field(r, 'bb') === '2026-12-18' && r.candidates[0].yearAssumed, field(r, 'bb'));
+check('...flagged for checking', r.warnings.some((x) => /no year printed/.test(x)), r.warnings);
+r = parseText('Use By: 03 MAR 15:31', { today });
+check('a time is never read as the year', !r.candidates.some((c) => c.interpretations.some((i) => i.value.startsWith('2015'))));
+check('expiry already long past this year: next year', field(r, 'exp') === '2027-03-03', field(r, 'exp'));
+r = parseText('USE BY 25 OCT', { today });
+check('expiry a few weeks ago stays this year (shows as expired)', field(r, 'exp') === '2026-10-25', field(r, 'exp'));
+r = parseText('PKD 05 DEC', { today });
+check('manufacturing date in the future: last year', field(r, 'pkd') === '2025-12-05', field(r, 'pkd'));
+r = parseText('Best before: Paras ennen\n072008', { today });
+check('digits without separators need their own label on the same line (OCR noise)', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+r = parseText('EXP 170626', { today });
+check('...and are still read next to it', field(r, 'exp') === '2026-06-17' || !!field(r, 'exp')?.ambiguous, field(r, 'exp'));
+r = parseText('BEST BEFORE 18 SEP 18 SEP', { today });
+check('"18 SEP 18 SEP" is two dates without a year, not 18 Sep 2018', !r.candidates.some((c) => c.interpretations.some((i) => i.value.startsWith('2018'))), r.candidates.map((c) => c.interpretations[0].value));
+r = parseText('EXP 16 NOV 2027', { today });
+check('a printed year is never replaced', field(r, 'exp') === '2027-11-16' && !r.candidates[0].yearAssumed);
+
+console.log('Digit-count rules and DD/MM/YYYY (user formats for 6 Oct 2025)');
+{
+  const today = '2026-11-11';
+  for (const f of ['061025', '06-10-25', '06/10/25', '06.10.25', '06 10 25', '6 10 25', '61025', '06-Oct-25', '06/Oct/25', '06.Oct.25', '06Oct25']) {
+    r = parseText(`EXP ${f}`, { today });
+    check(`EXP ${f} -> 06/10/2025`, field(r, 'exp') === '2025-10-06' && r.candidates[0].interpretations[r.candidates[0].selected].display === '06/10/2025', field(r, 'exp'));
+  }
+  for (const f of ['1025', '10 25', '10/25']) {
+    r = parseText(`EXP ${f}`, { today });
+    check(`EXP ${f} -> 10/2025 (month only)`, field(r, 'exp') === '2025-10', field(r, 'exp'));
+  }
+  for (const f of ['061025', '61025', '6 10 25']) {
+    r = parseText(f, { today });
+    check(`"${f}" alone on its line is read (label assumed)`, field(r, 'exp') === '2025-10-06' && r.candidates[0].labelAssumed, field(r, 'exp'));
+  }
+  r = parseText('1025', { today });
+  check('4 digits alone on a line are not a date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('EXP 321025', { today });
+  check('6 digits: day 32 rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('EXP 061325', { today });
+  check('6 digits: month 13 rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('EXP 16427', { today });
+  check('5 digits: impossible month 64 -> DD M YY', field(r, 'exp') === '2027-04-16', field(r, 'exp'));
+  r = parseText('EXP 11226', { today });
+  check('5 digits: D MM YY first (1/12/26, not 11/2/26)', field(r, 'exp') === '2026-12-01', field(r, 'exp'));
+  r = parseText('M 71026\nE 6427', { today });
+  check('Salva: M 71026 -> 07/10/2026', field(r, 'mfg') === '2026-10-07', field(r, 'mfg'));
+  check('Salva: E 6427 -> MMYY impossible, 06/04/2027 flagged', field(r, 'exp') === '2027-04-06' && r.candidates[1].notes.some((n) => /carefully/.test(n)), field(r, 'exp'));
+  r = parseText('MFG 021026 EXP 020627 09:02 SO2', { today });
+  check('Peek Freans: 021026 / 020627', field(r, 'mfg') === '2026-10-02' && field(r, 'exp') === '2027-06-02', [field(r, 'mfg'), field(r, 'exp')]);
+  r = parseText('CE A 6 1523 P 09/26 E 05/27\n5.6 RP 42.37 + ST 7.63 (18%) = RS 50', { today });
+  check('Bistiks: P 09/26 E 05/27', field(r, 'pkd') === '2026-09' && field(r, 'exp') === '2027-05' && r.candidates.length === 2, r.candidates.map((c) => c.raw));
+  r = parseText('MFG 06/11/2026 Batch No. 200231\nB.B 10/11/2026', { today });
+  check('Shawarma bread: MFG + B.B day-first', field(r, 'mfg') === '2026-11-06' && field(r, 'bb') === '2026-11-10', [field(r, 'mfg'), field(r, 'bb')]);
+  r = parseText('PROD: 21/01/21\nEXP: 21/05/21', { today });
+  check('PROD: label', field(r, 'mfg') === '2021-01-21' && field(r, 'exp') === '2021-05-21', [field(r, 'mfg'), field(r, 'exp')]);
+  r = parseText('EXP 06102025', { today });
+  check('8 digits DDMMYYYY', field(r, 'exp') === '2025-10-06', field(r, 'exp'));
+  r = parseText('EXP 20271116', { today });
+  check('8 digits YYYYMMDD', field(r, 'exp') === '2027-11-16', field(r, 'exp'));
+  r = parseText('X20 /\n7 1 026\n/2/2/22', { today });
+  check('"/2/2/22" (date cut off after a separator) is not read', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('22222', { today });
+  check('"22222" alone (OCR noise) is not a date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('EXP 061065', { today });
+  check('implausible year (2065) on a digit code rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+}
+
+console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
+process.exit(failures ? 1 : 0);

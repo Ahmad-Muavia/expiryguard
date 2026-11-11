@@ -1,0 +1,264 @@
+import { useEffect, useRef, useState } from 'react';
+import CameraScanner from '../components/CameraScanner.jsx';
+import DateConfirmation from '../components/DateConfirmation.jsx';
+import ImageCropper from '../components/ImageCropper.jsx';
+import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
+import { rotate90, loadImageFile } from '../services/imageProcessing.js';
+import { addProduct, loadProducts } from '../services/storageService.js';
+import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
+
+const STEPS = ['Show product', 'Reading', 'Check & save', 'Saved'];
+const PREFS_KEY = 'expiryguard.scanPrefs.v1';
+
+function loadPrefs() {
+  try {
+    return { autoDetect: true, printType: 'auto', ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+  } catch {
+    return { autoDetect: true, printType: 'auto' };
+  }
+}
+
+/**
+ * Scan flow: live camera (auto-detects the date) or uploaded photo → automatic reading of the
+ * whole picture (dates + product name) → check & correct → saved.
+ * The camera is unmounted outside the "camera" stage, which stops the webcam.
+ */
+export default function Scan({ onSaved, navigate }) {
+  const [prefs, setPrefs] = useState(loadPrefs);
+  const [stage, setStage] = useState('camera'); // camera | analyzing | review | saved
+  const [image, setImage] = useState(null);
+  const [analysis, setAnalysis] = useState(null); // { ocr, parsed }
+  const [progress, setProgress] = useState({ status: '', progress: 0 });
+  const [analyzeError, setAnalyzeError] = useState('');
+  const [saved, setSaved] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState('');
+  const [showRaw, setShowRaw] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const [runId, setRunId] = useState(0);
+  const runRef = useRef(0);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
+    } catch {
+      /* preferences are a convenience only */
+    }
+  }, [prefs]);
+
+  const analyze = async (img) => {
+    const id = ++runRef.current;
+    setImage(img);
+    setAnalysis(null);
+    setAnalyzeError('');
+    setAdjusting(false);
+    setProgress({ status: 'Starting…', progress: 0 });
+    setStage('analyzing');
+    try {
+      const knownNames = loadProducts().map((p) => p.name);
+      const result = await analyzeImage(img, { printType: prefs.printType, knownNames }, setProgress);
+      if (runRef.current !== id) return; // cancelled or superseded
+      setAnalysis(result);
+      setRunId(id);
+      setStage('review');
+    } catch (err) {
+      if (runRef.current !== id) return;
+      console.error(err);
+      setAnalyzeError(err.message || 'Reading the picture failed.');
+    }
+  };
+
+  const backToCamera = () => {
+    runRef.current++;
+    setImage(null);
+    setAnalysis(null);
+    setAnalyzeError('');
+    setSaveError('');
+    setAdjusting(false);
+    setStage('camera');
+  };
+
+  const manualEntry = () => {
+    runRef.current++;
+    setAnalysis({
+      ocr: { text: '', confidence: null, lines: [] },
+      parsed: { candidates: [], fields: {}, productNameGuess: '', productNameSuggestions: [], warnings: ['Reading was skipped. Enter the product details manually.'] },
+    });
+    setRunId(runRef.current);
+    setStage('review');
+  };
+
+  const handleUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow choosing the same file again
+    if (!file) return;
+    setUploadError('');
+    try {
+      analyze(await loadImageFile(file));
+    } catch (err) {
+      setUploadError(err.message);
+    }
+  };
+
+  const handleSave = (values) => {
+    setSaving(true);
+    setSaveError('');
+    try {
+      const record = addProduct(values);
+      setSaved(record);
+      onSaved();
+      setStage('saved');
+    } catch (err) {
+      setSaveError(err.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const stepIndex = { camera: 0, analyzing: 1, review: 2, saved: 3 }[stage];
+  const pct = Math.round((progress.progress || 0) * 100);
+  const uploadButton = (label) => (
+    <label className="btn btn-secondary">
+      {label}
+      <input type="file" accept="image/*" onChange={handleUpload} hidden />
+    </label>
+  );
+
+  return (
+    <div className="scan-page">
+      <h1>Scan Product</h1>
+      <ol className="steps">
+        {STEPS.map((s, i) => (
+          <li key={s} className={i === stepIndex ? 'active' : i < stepIndex ? 'done' : ''}>
+            <span>{i + 1}</span> {s}
+          </li>
+        ))}
+      </ol>
+
+      {stage === 'camera' && (
+        <section className="card">
+          <CameraScanner
+            onCapture={(img) => analyze(img)}
+            autoDetect={prefs.autoDetect}
+            onAutoDetectChange={(v) => setPrefs((p) => ({ ...p, autoDetect: v }))}
+          />
+          <div className="upload-row">
+            <span className="muted">or read a saved photo of the product:</span>
+            {uploadButton('🖼️ Upload Image')}
+            <button className="btn btn-link btn-sm" onClick={manualEntry}>Enter details manually</button>
+          </div>
+          {uploadError && <div className="notice notice-error">{uploadError}</div>}
+          <details className="scan-settings">
+            <summary>Reading settings</summary>
+            <label className="inline-field">
+              Text recognition:&nbsp;
+              <select value={prefs.printType} onChange={(e) => setPrefs((p) => ({ ...p, printType: e.target.value }))}>
+                {Object.entries(PRINT_TYPES).map(([k, label]) => (
+                  <option key={k} value={k}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <p className="hint">
+              Auto reads the date codes with the trained model and the product name with both engines. Live auto-detect always
+              uses the trained model.
+            </p>
+          </details>
+        </section>
+      )}
+
+      {stage === 'analyzing' && (
+        <section className="card analyzing">
+          {image && <img src={image} alt="Product being read" className="captured-img" />}
+          {!analyzeError ? (
+            <div className="progress-box" role="status" aria-live="polite">
+              <div className="progress-label">
+                <span>Reading the product name and dates… {progress.status && <span className="muted">({progress.status})</span>}</span>
+                <span>{pct}%</span>
+              </div>
+              <div className="progress">
+                <div className="progress-bar" style={{ width: `${pct}%` }} />
+              </div>
+            </div>
+          ) : (
+            <div className="notice notice-error">
+              <strong>Reading failed:</strong> {analyzeError}
+              <div className="actions left">
+                <button className="btn btn-secondary btn-sm" onClick={() => analyze(image)}>Try again</button>
+                <button className="btn btn-link btn-sm" onClick={manualEntry}>Enter details manually instead</button>
+              </div>
+            </div>
+          )}
+          <div className="actions left">
+            <button className="btn btn-secondary" onClick={backToCamera}>Cancel</button>
+          </div>
+        </section>
+      )}
+
+      {stage === 'review' && analysis && (
+        <div className="review-layout">
+          <aside className="card review-side">
+            {adjusting ? (
+              <ImageCropper
+                image={image}
+                onApply={(cropped) => analyze(cropped)}
+                onCancel={() => setAdjusting(false)}
+                applyLabel="Read this part again"
+                hint="If something was missed, drag a rectangle around the date code or product name and read it again."
+              />
+            ) : (
+              <>
+                {image && <img src={image} alt="Scanned product" className="captured-img" />}
+                <div className="actions left">
+                  <button className="btn btn-secondary btn-sm" onClick={backToCamera}>↺ Scan again</button>
+                  {image && <button className="btn btn-secondary btn-sm" onClick={() => setAdjusting(true)}>✂ Crop & read again</button>}
+                  {image && <button className="btn btn-secondary btn-sm" onClick={async () => analyze(await rotate90(image))}>⟳ Rotate & read again</button>}
+                </div>
+              </>
+            )}
+            <div className="raw-head">
+              <h4>
+                Text read from the picture{' '}
+                {analysis.ocr?.confidence != null && (
+                  <span className="muted small">
+                    ({ENGINE_LABELS[analysis.ocr.mode] ? `${ENGINE_LABELS[analysis.ocr.mode]}, ` : ''}confidence {Math.round(analysis.ocr.confidence)}%)
+                  </span>
+                )}
+              </h4>
+              <button className="btn btn-link btn-sm" onClick={() => setShowRaw((s) => !s)}>{showRaw ? 'Hide' : 'Show'}</button>
+            </div>
+            {showRaw && <pre className="ocr-text">{analysis.ocr?.text || '(no text recognized)'}</pre>}
+            {showRaw && analysis.ocr?.alternative && (
+              <details className="alt-ocr">
+                <summary className="muted small">Also read by {ENGINE_LABELS[analysis.ocr.alternative.mode]}</summary>
+                <pre className="ocr-text">{analysis.ocr.alternative.text || '(no text recognized)'}</pre>
+              </details>
+            )}
+          </aside>
+          <div className="review-main">
+            {saveError && <div className="notice notice-error">{saveError}</div>}
+            <DateConfirmation key={runId} parsed={analysis.parsed} ocr={analysis.ocr} onSave={handleSave} onCancel={backToCamera} saving={saving} />
+          </div>
+        </div>
+      )}
+
+      {stage === 'saved' && saved && (
+        <section className="card success">
+          <div className="success-icon">✓</div>
+          <h2>Product saved</h2>
+          <p>
+            <strong>{saved.name}</strong> was saved.{' '}
+            {(() => {
+              const info = getExpiryInfo(saved.expiryDate || saved.bestBeforeDate);
+              return `Status: ${STATUS_LABELS[info.status]}${info.daysRemaining !== null ? ` (${formatDaysRemaining(info.daysRemaining)})` : ''}.`;
+            })()}
+          </p>
+          <div className="actions center">
+            <button className="btn btn-primary" onClick={backToCamera}>Scan next product</button>
+            <button className="btn btn-secondary" onClick={() => navigate('products')}>View My Products</button>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

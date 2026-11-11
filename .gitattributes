@@ -1,0 +1,4 @@
+*.pgm binary
+*.onnx binary
+*.traineddata binary
+

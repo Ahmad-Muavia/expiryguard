@@ -1,0 +1,39 @@
+import { StatusBadge } from './common.jsx';
+import { formatDate, formatDateTime, formatDaysRemaining } from '../utils/dateUtils.js';
+
+export default function ProductDetails({ product, onEdit, onDelete }) {
+  const { info } = product;
+  return (
+    <div className="details">
+      <dl className="details-grid">
+        <dt>Status</dt>
+        <dd><StatusBadge status={info.status} /></dd>
+        <dt>Days remaining</dt>
+        <dd>{formatDaysRemaining(info.daysRemaining)}</dd>
+        <dt>Manufacturing date</dt>
+        <dd>{formatDate(product.mfgDate)}</dd>
+        <dt>Expiry date</dt>
+        <dd>
+          {formatDate(product.expiryDate)}
+          {product.expiryDate?.length === 7 && <span className="muted small"> (month only, counted to end of month)</span>}
+        </dd>
+        <dt>Best before</dt>
+        <dd>{formatDate(product.bestBeforeDate)}</dd>
+        <dt>Scanned</dt>
+        <dd>{formatDateTime(product.scanDate)}</dd>
+        {product.updatedAt && (
+          <>
+            <dt>Last edited</dt>
+            <dd>{formatDateTime(product.updatedAt)}</dd>
+          </>
+        )}
+      </dl>
+      <h4>Original OCR text</h4>
+      <pre className="ocr-text">{product.ocrText || '(entered manually – no OCR text)'}</pre>
+      <div className="actions">
+        <button className="btn btn-danger-outline" onClick={onDelete}>Delete</button>
+        <button className="btn btn-primary" onClick={onEdit}>Edit</button>
+      </div>
+    </div>
+  );
+}
