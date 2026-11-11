@@ -10,3 +10,8 @@ __pycache__
 training/.tess-cache
 training/fullscenes
 training/realtest/web
+
+# local secrets (Supabase keys)
+.env
+.env.local
+.env.*.local

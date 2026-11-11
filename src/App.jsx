@@ -3,7 +3,10 @@ import Home from './pages/Home.jsx';
 import Scan from './pages/Scan.jsx';
 import Products from './pages/Products.jsx';
 import Alerts from './pages/Alerts.jsx';
-import { loadProducts } from './services/storageService.js';
+import AuthPanel from './components/AuthPanel.jsx';
+import { loadProducts, setCloudUser, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
+import { isCloudConfigured } from './services/supabaseClient.js';
+import { getUser, onAuthChange, signOut } from './services/authService.js';
 import { getAlerts } from './services/reminderService.js';
 import { runReminderCheck } from './services/notificationService.js';
 
@@ -22,7 +25,39 @@ function readHash() {
 
 export default function App() {
   const [route, setRoute] = useState(readHash);
-  const [products, setProducts] = useState(loadProducts);
+  const [products, setProducts] = useState([]);
+  const [loadError, setLoadError] = useState('');
+  // undefined = still checking the sign-in; null = not signed in
+  const [user, setUser] = useState(isCloudConfigured ? undefined : null);
+  const [offline, setOffline] = useState(!isCloudConfigured);
+  const [importCount, setImportCount] = useState(0);
+  const [importMsg, setImportMsg] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  const refresh = useCallback(async () => {
+    try {
+      setProducts(await loadProducts());
+      setLoadError('');
+    } catch (err) {
+      setLoadError(err.message);
+    }
+  }, []);
+
+  // Sign-in state (cloud database). Products are (re)loaded for whoever is signed in.
+  useEffect(() => {
+    if (!isCloudConfigured) {
+      refresh();
+      return undefined;
+    }
+    const apply = (u) => {
+      setCloudUser(u);
+      setUser(u);
+      setImportCount(u ? localProductsToImport().length : 0);
+      refresh();
+    };
+    getUser().then(apply);
+    return onAuthChange(apply);
+  }, [refresh]);
 
   useEffect(() => {
     const onHash = () => setRoute(readHash());
@@ -34,7 +69,6 @@ export default function App() {
     window.location.hash = `/${page}${param ? `/${param}` : ''}`;
   }, []);
 
-  const refresh = useCallback(() => setProducts(loadProducts()), []);
 
   // Reminder check when the app opens (and whenever products change);
   // notifications are de-duplicated per browser session.
@@ -44,10 +78,27 @@ export default function App() {
 
   const alertCount = useMemo(() => getAlerts(products).length, [products]);
 
+  const needsSignIn = isCloudConfigured && user === null && !offline;
+
+  const runImport = async () => {
+    setImporting(true);
+    try {
+      const n = await importLocalProducts();
+      setImportCount(0);
+      setImportMsg(`${n} product${n === 1 ? '' : 's'} copied to your account. The copy in this browser is kept as a backup.`);
+      await refresh();
+    } catch (err) {
+      setImportMsg('');
+      setLoadError(err.message);
+    } finally {
+      setImporting(false);
+    }
+  };
+
   let page;
   switch (route.page) {
     case 'scan':
-      page = <Scan onSaved={refresh} navigate={navigate} />;
+      page = <Scan products={products} onSaved={refresh} navigate={navigate} />;
       break;
     case 'products':
       page = <Products products={products} onChanged={refresh} navigate={navigate} focusId={route.param} />;
@@ -74,12 +125,50 @@ export default function App() {
             </a>
           ))}
         </nav>
+        {isCloudConfigured && !user && offline && (
+          <div className="account">
+            <button className="btn btn-link btn-sm" onClick={() => setOffline(false)}>Sign in</button>
+          </div>
+        )}
+        {user && (
+          <div className="account">
+            <span className="muted small" title="Signed in">{user.email}</span>
+            <button className="btn btn-link btn-sm" onClick={signOut}>Sign out</button>
+          </div>
+        )}
       </header>
       {/* key forces Scan to remount (and the camera to stop) when leaving the page */}
       <main className="container" key={route.page}>
-        {page}
+        {needsSignIn ? (
+          <AuthPanel onSkip={() => setOffline(true)} />
+        ) : user === undefined ? (
+          <p className="muted">Loading…</p>
+        ) : (
+          <>
+            {loadError && (
+              <div className="notice notice-error">
+                {loadError} <button className="btn btn-link btn-sm" onClick={refresh}>Try again</button>
+              </div>
+            )}
+            {importCount > 0 && (
+              <div className="notice notice-warn import-offer">
+                {importCount} product{importCount === 1 ? ' is' : 's are'} saved in this browser from before. Copy{' '}
+                {importCount === 1 ? 'it' : 'them'} to your account?{' '}
+                <button className="btn btn-primary btn-sm" disabled={importing} onClick={runImport}>
+                  {importing ? 'Copying…' : 'Copy to my account'}
+                </button>{' '}
+                <button className="btn btn-link btn-sm" onClick={() => { dismissImport(); setImportCount(0); }}>Not now</button>
+              </div>
+            )}
+            {importMsg && <div className="notice notice-ok">{importMsg}</div>}
+            {page}
+          </>
+        )}
       </main>
-      <footer className="footer">ExpiryGuard prototype · data is stored only in this browser (localStorage)</footer>
+      <footer className="footer">
+        ExpiryGuard prototype ·{' '}
+        {user ? 'data is saved in your cloud account' : 'data is stored only in this browser (localStorage)'}
+      </footer>
     </div>
   );
 }

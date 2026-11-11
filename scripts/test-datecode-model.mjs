@@ -29,7 +29,9 @@ console.log(`Model: ${model.spec.name}, ${model.spec.layers.length} layers, ${mo
 
 // ---------------------------------------------------------------- 1. parity
 {
-  const fx = JSON.parse(fs.readFileSync(path.join(root, 'training', 'parity_fixture.json'), 'utf8'));
+  // a candidate model (MODEL_DIR) is checked against its own fixture, written next to it at export
+  const fxPath = process.env.MODEL_DIR ? path.resolve(root, process.env.MODEL_DIR, 'parity_fixture.json') : path.join(root, 'training', 'parity_fixture.json');
+  const fx = JSON.parse(fs.readFileSync(fxPath, 'utf8'));
   const input = normalizeLine(Float32Array.from(fx.pixels));
   for (const [name, out] of [['JavaScript engine', runModel(model, input, fx.width)], ['ONNX Runtime', await ort.infer(input, fx.width)]]) {
     let maxDiff = 0;

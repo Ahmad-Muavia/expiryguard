@@ -213,7 +213,9 @@ export function detectLines(grayIn, wIn, hIn, { polarity = 'auto' } = {}) {
   }
   if (!best) return { angle: 0, polarity: 'dark', lines: [] };
   // back to input resolution (rotation is about the origin, so coordinates scale linearly)
-  best.lines = best.lines.map((l) => ({ ...l, y0: l.y0 * f, y1: l.y1 * f, x0: l.x0 * f, x1: l.x1 * f }));
+  const up = (ls) => ls.map((l) => ({ ...l, y0: l.y0 * f, y1: l.y1 * f, x0: l.x0 * f, x1: l.x1 * f }));
+  best.lines = up(best.lines);
+  if (best.alt) best.alt = { ...best.alt, lines: up(best.alt.lines), polarity: pol };
   return best;
 }
 
@@ -256,7 +258,9 @@ function detectFromPoints(pts, w, h, step) {
       bestA = deg;
     }
   }
-  const angle = (bestA * Math.PI) / 180;
+  // 2) + 3) text bands at one angle (degrees)
+  const bandsAt = (deg) => {
+  const angle = (deg * Math.PI) / 180;
   const { prof, off } = profileFor(pts, angle, w, h);
 
   // 2) bands from the smoothed profile
@@ -264,7 +268,7 @@ function detectFromPoints(pts, w, h, step) {
   let maxP = 0;
   for (const v of sm) maxP = Math.max(maxP, v);
   let bands = runs(sm, maxP * 0.06).map(([a, b]) => ({ a, b }));
-  if (!bands.length) return { angle, lines: [], contrast: 0 };
+  if (!bands.length) return null;
 
   // 3) merge bands separated by small gaps (dot rows, accents), relative to typical height
   const typical = () => {
@@ -318,9 +322,31 @@ function detectFromPoints(pts, w, h, step) {
     out.push({ ...b, role: 'whole', group });
     out.push({ a: b.a, b: cut, role: 'part', group }, { a: cut + 1, b: b.b, role: 'part', group });
   }
-  bands = out;
+  return { angle, prof, off, sm, bands: out };
+  };
+
+  // The sharpest profile is not always the right angle: when two layers of print sit half a line
+  // apart (bold labels printed on a carton, the inkjet date lines between them), lining one layer
+  // up with the other's gaps can look "sharp". So angles near the sharpest one are tried too; the
+  // nearby angle that separates the most lines (more than the sharpest, with the same strict
+  // valley tests) is returned as `alt`, a second line plan for the reader.
+  const res = bandsAt(bestA);
+  if (!res) return { angle: (bestA * Math.PI) / 180, lines: [], contrast: 0 };
+  const main = linesFor(res);
+  const lineCount = (r) => r.lines.filter((l) => l.role !== 'whole').length;
+  let alt = null;
+  for (const d of [-0.5, 0.5, -1, 1, -1.5, 1.5]) {
+    const r = bandsAt(bestA + d);
+    if (!r) continue;
+    const ln = linesFor(r);
+    if (lineCount(ln) > lineCount(alt || main)) alt = ln;
+  }
+  // The alternative is not trusted on line count alone: the reader recognises both and keeps the
+  // reading the model is more confident about (see planLines / pickBest).
+  return alt ? { ...main, alt } : main;
 
   // 4) horizontal extent of each band (in deskewed u coordinate)
+  function linesFor({ angle, off, sm, bands }) {
   const s = Math.sin(angle);
   const c = Math.cos(angle);
   const lines = [];
@@ -399,6 +425,7 @@ function detectFromPoints(pts, w, h, step) {
   const kept = lines.filter((l) => l.mass >= 0.08 * maxMass && (!topDens || dens(l) >= 0.3 * topDens));
   kept.sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0);
   return { angle, lines: kept, contrast };
+  }
 }
 
 /**

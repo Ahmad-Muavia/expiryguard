@@ -211,7 +211,7 @@ ul.notice { padding-left: 2rem; }
 .field label { font-weight: 600; font-size: 0.92rem; }
 .field-label-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .date-input-row { display: flex; gap: 0.5rem; align-items: center; }
-input[type='text'], input[type='search'], input[type='date'], input[type='month'], select {
+input[type='text'], input[type='search'], input[type='email'], input[type='password'], input[type='date'], input[type='month'], select {
   font: inherit; padding: 0.5rem 0.7rem; border: 1px solid #d1d5db; border-radius: 8px; background: #fff; color: var(--text); min-width: 0;
 }
 .field input { width: 100%; max-width: 420px; }
@@ -305,3 +305,9 @@ input:focus, select:focus { outline: 2px solid #86efac; border-color: var(--gree
 .chip:hover { border-color: var(--green); }
 .chip-active { background: var(--green-light); border-color: var(--green); color: var(--green-dark); font-weight: 600; }
 @media (max-width: 640px) { .live-status { font-size: 0.8rem; bottom: 0.4rem; } }
+
+/* Account (cloud database) */
+.account { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }
+.auth-card { max-width: 480px; margin: 2rem auto; }
+.auth-form { display: flex; flex-direction: column; gap: 0.9rem; margin-top: 1rem; }
+.import-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }

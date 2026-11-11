@@ -1,10 +1,22 @@
+import { useEffect, useState } from 'react';
 import { StatusBadge } from './common.jsx';
 import { formatDate, formatDateTime, formatDaysRemaining } from '../utils/dateUtils.js';
+import { getPhotoUrl } from '../services/storageService.js';
 
 export default function ProductDetails({ product, onEdit, onDelete }) {
   const { info } = product;
+  const [photoUrl, setPhotoUrl] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    setPhotoUrl(null);
+    getPhotoUrl(product).then((u) => alive && setPhotoUrl(u));
+    return () => {
+      alive = false;
+    };
+  }, [product.id, product.photoPath]);
   return (
     <div className="details">
+      {photoUrl && <img src={photoUrl} alt={`Scanned photo of ${product.name}`} className="captured-img" />}
       <dl className="details-grid">
         <dt>Status</dt>
         <dd><StatusBadge status={info.status} /></dd>

@@ -53,9 +53,9 @@ export default function Products({ products, onChanged, navigate, focusId }) {
     setEditing({ id: p.id, values: { name: p.name, mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
   };
 
-  const saveEdit = (values) => {
+  const saveEdit = async (values) => {
     try {
-      updateProduct(editing.id, values);
+      await updateProduct(editing.id, values);
       setEditing(null);
       onChanged();
       setMessage('Product updated.');
@@ -64,9 +64,9 @@ export default function Products({ products, onChanged, navigate, focusId }) {
     }
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     try {
-      deleteProduct(deleting.id);
+      await deleteProduct(deleting.id);
       setDeleting(null);
       setViewing(null);
       onChanged();

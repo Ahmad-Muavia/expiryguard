@@ -3,8 +3,9 @@
 A local, browser-based prototype. Show a product to your laptop webcam and ExpiryGuard finds the
 date code by itself, reads the **product name** and the **manufacturing / expiry / best-before
 dates** from the same picture, and opens a review page where you confirm or correct them before
-saving. Products are stored in your browser (localStorage). No accounts, no API keys, no
-external database, nothing leaves your laptop.
+saving. Reading the picture happens entirely on your laptop. Products are saved either in an
+optional **cloud database** (Supabase: your account, scan photos and scan history, on every
+device; see [Cloud database](#cloud-database-supabase)) or, without one, in this browser only.
 
 - **Whole-product pictures:** no cropping needed. Every block of text in the photo is found
   and read separately, the small date code as well as the large product name.
@@ -43,6 +44,7 @@ npm run build        # production build into dist/
 npm run preview      # serve the production build
 npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
+npm run test:storage # storage layer (browser mode) and the scan-history record
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
 npm run test:model   # model parity (JS + ONNX vs PyTorch) + end-to-end accuracy on held-out images
 npm run compare:engines  # Tesseract vs trained model vs Auto (dates and product names)
@@ -122,6 +124,39 @@ A digit code is only taken as a date next to a date label on the same line (`M`,
 assumed and flagged). The year must be within 15 years of today. Batch numbers, prices and times are
 not read as dates.
 
+### Cloud database (Supabase)
+
+Optional. With it, products are saved in your account (PostgreSQL), together with the **photo** of each
+scan and a **scan history** (what was read, what you saved, and which fields you corrected). Without
+it, the app works as before with browser storage.
+
+1. Create a free project at https://supabase.com (any name and region).
+2. In the project: **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql),
+   and click **Run**. This creates the `products` and `scans` tables, the private `scan-photos` bucket,
+   and the access rules (each user sees only their own data).
+3. **Project Settings → API** (or the **Connect** button): copy the *Project URL* and the *anon* /
+   *publishable* key.
+4. Copy `.env.example` to `.env.local` in the project folder and fill in both values:
+   ```
+   VITE_SUPABASE_URL=https://xxxx.supabase.co
+   VITE_SUPABASE_ANON_KEY=eyJ...
+   ```
+   Never use the `service_role` key here. `.env.local` is ignored by git.
+5. Restart `npm run dev`. The app asks you to **create an account** / **sign in** (email + password).
+   Products saved in this browser before are offered once: **Copy to my account** (the browser copy is
+   kept as a backup).
+
+What is stored:
+
+| Table | One row per | Main columns |
+|---|---|---|
+| `products` | saved product | name, mfg_date, expiry_date, best_before_date (`YYYY-MM-DD` or `YYYY-MM`), ocr_text, photo_path, scan_date, updated_at |
+| `scans` | saved scan | source (camera / upload / manual), ocr_text, ocr_confidence, `detected` (what the app read), `saved` (what you saved), `corrections` (fields you changed: detected vs saved), candidates (every date found), warnings, photo_path |
+| storage `scan-photos` | product photo | `<user id>/<product id>.jpg`, at most 1280 px |
+
+The `scans` table is the real-world test data the project was missing: for example, in the SQL editor
+`select corrections from scans where corrections <> '{}'` lists every date the app got wrong.
+
 ## 6. Project structure
 
 ```
@@ -133,7 +168,8 @@ src/
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
-                storageService (localStorage), reminderService, notificationService
+                storageService (cloud database or localStorage), supabaseClient, authService,
+                reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),
                 dateCodeReader.js (regions -> lines -> model -> words with boxes),
@@ -179,8 +215,14 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 - If reading fails completely, use **Enter details manually**.
 
 **Data**
-- Products are stored in this browser only. Clearing site data or using a private window removes them,
-  and other browsers or profiles will not see them.
+- Without a cloud database (or with **Use without an account**), products are stored in this browser
+  only. Clearing site data or using a private window removes them, and other browsers or profiles
+  will not see them.
+- *"The database tables are missing"*: run `supabase/schema.sql` in the Supabase SQL editor.
+- *"Please confirm your email first"*: open the link Supabase sent, or turn off *Confirm email* in
+  Supabase → Authentication → Sign In / Providers → Email (fine for a prototype).
+- *Saved, but the photo upload failed*: the product and its dates are saved; check that the
+  `scan-photos` bucket exists (it is created by `schema.sql`).
 
 ## 8. The trained date-code model
 

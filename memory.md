@@ -19,7 +19,8 @@ and how it was tested.
     Unknown)
 - **Tests:** `npm run test:parser`, `npm run test:scan`, `npm run test:model` (~15 min),
   `npm run test:quick`, `npm run compare:engines`
-- **Version control:** the project folder is not a git repository yet.
+- **Version control:** git repository (initial commit `031e55c`). `training/realtest/web/` (real
+  photos) is kept out of git.
 
 ---
 
@@ -34,10 +35,204 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-11-12 – Cloud database (Supabase), model v5 deployed
+
+**Status: code done, browser-mode and logic tested. The cloud mode is NOT tested yet: it needs your
+Supabase project (URL + anon key) – see "To do by you".**
+
+#### A. Model v5 deployed (fixes the Olper's photo)
+- v5 = v4 fine-tuned 1,000 steps with the curled-top 7 variants (validation CER 3.93%).
+- Real photos (21 photos, 33 dates, same code):
+
+  | Model | Correct | Invented | Olper's |
+  |---|---|---|---|
+  | v3 | 22 | 2 | wrong (27 read as 22) |
+  | v4 | 20 | 4 | wrong |
+  | **v5** | **23** | 2 | **correct: MFG 07/10/2026, EXP 05/01/2027** (shift rule) |
+
+  v5's two invented dates are the collage "03 MAR" (as v3) and Salva `1029` → 10/2029 (new).
+- `test-datecode-model --quick` with v5:
+
+  | Check | v3 | v5 |
+  |---|---|---|
+  | Close-ups | 93.7% | 93.7% |
+  | Whole-product photos | 88.2% | **91.2%** |
+  | Webcam size | 79.4% | 79.4% |
+
+  JS and ONNX engines match PyTorch (max diff 4.8e-7).
+- Copied to `public/models/datecode/`, with `training/parity_fixture.json` set to v5's.
+- Backup of v3 (model files + fixture): `training/runs/v3/export_backup/`. To roll back, copy them
+  back.
+- `test-datecode-model.mjs`: with `MODEL_DIR`, it now uses the candidate's own parity fixture.
+
+#### B. Cloud database
+- **Choice:** Supabase (PostgreSQL + Auth + Storage), as asked: cloud, with products, photos,
+  scan history and import. `@supabase/supabase-js` pinned at **2.118.0** (released 2026-10-15;
+  2.119.0 was only a week old).
+- `supabase/schema.sql` (run once in the Supabase SQL editor):
+  - `products` table: dates as text `YYYY-MM-DD`/`YYYY-MM`, checked by regex; `local_id` for the
+    import, unique per user.
+  - `scans` table: source, engine, OCR text and confidence, `detected`, `saved`, `corrections`,
+    `candidates` and `warnings` as jsonb; `photo_path`.
+  - Private bucket `scan-photos` (5 MB limit, jpeg/png/webp).
+  - Row level security on both tables and the bucket: each user only reads and writes their own
+    rows and their own `<user id>/` folder.
+- `src/services/supabaseClient.js`: client from `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`
+  (`.env.local`; template `.env.example`; `.env*` added to `.gitignore`). Without them:
+  browser storage as before.
+- `src/services/authService.js` + `src/components/AuthPanel.jsx`: email + password sign in /
+  sign up, plus "Use without an account" (browser storage).
+- `src/services/storageService.js` (rewritten, now **async**): same functions, cloud when signed
+  in, otherwise localStorage.
+  - Photos are compressed to JPEG at most 1280 px before upload.
+  - If the photo or history upload fails after the product row is saved, the product is kept and a
+    warning is shown.
+  - `buildScanRecord` stores what was read, what was saved, and the corrections.
+  - `importLocalProducts` copies the browser products once (an upsert, so importing twice is
+    harmless); the browser copy is kept.
+- `src/App.jsx`:
+  - checks the sign-in state and loads products asynchronously, with a "Try again" on error;
+  - offers the import with "Copy to my account" / "Not now";
+  - shows the account email and a Sign out link in the header, and the storage mode in the footer.
+- Other pages:
+  - `Scan.jsx`: remembers whether the picture came from the camera, an upload or manual entry; saves
+    the photo and history; shows save warnings.
+  - `Products.jsx`: edits and deletes are async (a delete also removes the photo).
+  - `ProductDetails.jsx`: shows the scan photo through a 10-minute signed link.
+
+#### Tested
+- `npm run test:storage` (new, 16 checks): browser mode add/load/update/delete, no import or
+  photo without an account, scan record detected/saved/corrections. All pass.
+- `npm run test:parser` 149 pass, `npm run test:scan` pass, `npm run build` ok,
+  `test-datecode-model --quick` all pass.
+- **Not tested:** the app in a browser, and anything against a real Supabase project (sign-up,
+  RLS, uploads, import). `schema.sql` has not been run anywhere yet.
+
+#### To do by you
+1. Create a Supabase project and run `supabase/schema.sql` in its SQL editor.
+2. Put the URL and anon key in `.env.local` (see `.env.example`), then restart `npm run dev`.
+3. Create an account in the app, scan a product, and check the `products`, `scans` and Storage
+   tabs in Supabase.
+
+#### Review notes / open questions
+- Supabase sends a confirmation email on sign-up by default. For a prototype you can turn it off
+  (Authentication → Email → Confirm email).
+- Photos are private; links expire after 10 minutes and are re-created when details are opened.
+- Browser mode stores neither photos nor scan history (localStorage is too small for photos).
+
+#### Files touched
+`supabase/schema.sql` (new), `.env.example` (new), `.gitignore`, `package.json`,
+`package-lock.json`, `src/services/supabaseClient.js` (new), `src/services/authService.js` (new),
+`src/components/AuthPanel.jsx` (new), `src/services/storageService.js`, `src/App.jsx`,
+`src/pages/Scan.jsx`, `src/pages/Products.jsx`, `src/components/ProductDetails.jsx`,
+`src/index.css`, `scripts/test-storage.mjs` (new), `scripts/test-datecode-model.mjs`,
+`public/models/datecode/*` (v5), `training/parity_fixture.json`, `README.md`.
+
+### 2026-11-12 – Olper's milk carton: closely stacked inkjet lines, labels shifted by one line
+
+**Status: done. Olper's photo now reads correctly with model v5, which is deployed (see next entry).**
+
+The photo (`training/realtest/web/olpers_milk_box`): an inkjet block printed slightly turned,
+between the carton's own bold labels, and **one line too high**:
+
+| Printed label | Inkjet text beside / above it | Meaning |
+|---|---|---|
+| (none, above "EXP:") | `05 JAN 27 L 01` | expiry date |
+| `EXP:` | `07 OCT 26` | manufacturing date |
+| `MFG:` | `2110 (18:39:15)` | batch + time |
+| `Batch:` | `RP83.05+ST 14.95=RS 98` | price |
+
+Read naively, EXP would be 07/10/2026 (already past: the milk would show as expired).
+
+#### A. Text detection (`src/ml/lineDetector.js`, `src/ml/dateCodeReader.js`)
+- **Alternative deskew angle.** The sharpest projection profile was at −3.5°, because there the
+  bold labels (half a line off) line up with the inkjet rows and fill the gaps between them. At
+  −2°/−2.25° the four lines separate cleanly. The detector now also tries ±0.5/1/1.5° around the
+  sharpest angle; the angle that separates the most lines (if more than the sharpest) is
+  returned as `alt`. `planLines` plans it as a second reading next to the dark/light polarity
+  plans, and the model's confidence chooses (`pickBest`), as for polarity.
+- **Region read at its own size as well.** The region finder estimated an 85 px line height for
+  30 px text (the turned lines blur into one band), so the region was shrunk to 0.56× and became
+  unreadable. A region that would be shrunk but is more than 2.2 line heights tall is now also
+  read at scale 1; overlapping lines are de-duplicated by confidence.
+- **Merged-line readings dropped.** A line whose box spans two or more separately read lines
+  (and is not more confident) is dropped in `finishLines`.
+- Tried and **reverted** (both caused regressions): recursive splitting of a band into 3–4 lines
+  (`can_bb` stopped reading) and a turned row-profile line-height estimate in `textRegions.js`
+  (the label region split in two with a 102 px estimate).
+
+#### B. Parser (`src/services/dateParser.js`)
+- **Shifted print (Pass 2b).** If a date with no label sits on the line just above a block of
+  labelled lines, and the last label of the block has no date beside it, each date is matched to
+  the label one line below. This only happens if manufacturing then comes before expiry. A
+  warning is shown and each date is flagged. Tests: Olper's text → MFG 07/10/2026, EXP
+  05/01/2027; no shift when every label has a date, or when it would put MFG after EXP.
+- MM/YY dates must have a plausible year (±15 years): a price `RPB3.05` is not March 2005.
+- 4-digit D M YY fallback only for years within 5 of today: `MFG: 2110` is not 02/01/2010.
+- A digit code alone on its line is accepted only as 6 or 8 digits (was 5+): the model read
+  noise on the UK photo as `20122` → invented 02/01/2022.
+
+#### C. Model
+- v4 finished (1,500 steps, validation CER 4.33%). Per-format comparison, 150 images per cell,
+  same images for both (`training/runs/v4/eval_formats.log`):
+
+  | Group | v3 | v4 |
+  |---|---|---|
+  | PK short codes, wide-spaced (solid) | 32.7% | **77.3%** |
+  | PK short codes, wide-spaced (dot) | 66.7% | **79.3%** |
+  | PK short codes (dot / solid) | 74.0 / 94.7% | 74.0 / 92.7% |
+  | Pakistani original set (dot / solid) | 76.7 / 94.0% | 79.3 / 94.7% |
+  | Other groups | | within ±3 points (noise at n=150) |
+
+- But on the **real photos** v4 was worse: 20/33 correct with 4 invented dates, against v3's
+  22/33 with 2 invented (same code). **v4 is not deployed.**
+- `training/glyphs.py`: three curled-top 7 variants added (the Olper's 7 looks like "?" without the
+  dot and was read as 2: `05 JAN 22`). v5 fine-tune from v4 started: `train.py --init
+  runs/v4/best.pt --steps 1000 --lr 8e-4 --out runs/v5`.
+
+#### D. Test tooling
+- `scripts/lib/engine.mjs`: `MODEL_DIR=training/runs/v4/export` runs the tests with a candidate
+  model without replacing the app's one.
+- `scripts/test-real-photos.mjs`: `--only <name>` and, with `--verbose`, the parsed candidates.
+- Note: `export.py` overwrites `training/parity_fixture.json` (used by `test:model`). The v4
+  fixture was moved to `training/runs/v4/export/` and v3's restored.
+
+#### Tested
+- `npm run test:parser`: 149 pass. `npm run test:scan`: pass. `npm run build`: ok.
+- `node scripts/test-datecode-model.mjs --quick`: all pass, numbers **identical** with and without
+  the detector changes:
+  - close-ups: 93.7%
+  - whole-product photos: 88.2%
+  - real dot-matrix code: 100%
+  - product name: 94.7%
+  - webcam size: 79.4%
+- Real photos (21 photos, 33 dates, v3): **22 correct, 2 invented**. Before today's changes: 23/31
+  with 1 invented (13 more dates in the set now, so not directly comparable). Changes:
+  - `can_bb`, `hico_lid_rotated`, `peekfreans_compact`: correct.
+  - `uk_18sep`: no longer invents `20122`.
+  - `collage_milk` (regression): the new detector now also reads "03 MAR" (no year), printed on
+    another pack in the collage, and the parser pairs it with "Best before". The reading is real
+    text, not noise; it is the parser's pairing that is wrong on this multi-product collage.
+    Left as is.
+  - **Olper's still fails.** The four lines are now found (`05 JAN 22 L 01`, `EXP:07 OCT 26`,
+    `MFG: 2110 (18:39:15)`, the price line), but 27 is read as 22. Then the shift rule correctly
+    refuses (MFG would be after EXP), and the dates are reported as printed. The result is EXP
+    07/10/2026 and MFG 05/01/2022, both wrong. Waiting for v5.
+
+#### Review notes / open questions
+- The shift rule is a new kind of inference: it changes which label a date belongs to. It only
+  fires on the exact layout described, and always warns.
+- The Olper's photo still fails on the 7. Until a model reads it, the app shows the dates as
+  printed, with the expiry 07/10/2026 already past.
+
+#### Files touched
+`src/ml/lineDetector.js`, `src/ml/dateCodeReader.js`, `src/services/dateParser.js`,
+`scripts/test-date-parser.mjs`, `scripts/test-real-photos.mjs`, `scripts/lib/engine.mjs`,
+`training/glyphs.py`, `training/realtest/web/` (photo + ground truth), `dist/` (rebuilt).
+
 ### 2026-11-11 – Digit-code date rules, day-first reading, DD/MM/YYYY, rotated photos, v4 training
 
-**Status: code changes done and tested. Model v4 is still training (see section D); the app
-still uses model v3 until v4 has been evaluated.**
+**Status: done. v4 finished training and was evaluated in the next entry (not deployed).**
 
 #### A. Date parser rules (`src/services/dateParser.js`)
 - **What:**

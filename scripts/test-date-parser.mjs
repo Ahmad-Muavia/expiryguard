@@ -216,12 +216,14 @@ console.log('Digit-count rules and DD/MM/YYYY (user formats for 6 Oct 2025)');
     r = parseText(`EXP ${f}`, { today });
     check(`EXP ${f} -> 10/2025 (month only)`, field(r, 'exp') === '2025-10', field(r, 'exp'));
   }
-  for (const f of ['061025', '61025', '6 10 25']) {
+  for (const f of ['061025', '6 10 25']) {
     r = parseText(f, { today });
     check(`"${f}" alone on its line is read (label assumed)`, field(r, 'exp') === '2025-10-06' && r.candidates[0].labelAssumed, field(r, 'exp'));
   }
   r = parseText('1025', { today });
   check('4 digits alone on a line are not a date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('20122', { today });
+  check('5 digits alone on a line are not a date (OCR noise)', r.candidates.length === 0, r.candidates.map((c) => c.raw));
   r = parseText('EXP 321025', { today });
   check('6 digits: day 32 rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
   r = parseText('EXP 061325', { today });
@@ -249,6 +251,16 @@ console.log('Digit-count rules and DD/MM/YYYY (user formats for 6 Oct 2025)');
   check('"/2/2/22" (date cut off after a separator) is not read', r.candidates.length === 0, r.candidates.map((c) => c.raw));
   r = parseText('22222', { today });
   check('"22222" alone (OCR noise) is not a date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('05 JAN 27 L 01\nEXP: 07 OCT 26\nMFG: 2110 (18:39:15)\nBatch: RP83.05+ST 14.95=RS 98', { today });
+  check("Olper's: print shifted one line up -> EXP 05/01/2027, MFG 07/10/2026", field(r, 'exp') === '2027-01-05' && field(r, 'mfg') === '2026-10-07' && r.warnings.some((x) => /one line above/.test(x)), [field(r, 'mfg'), field(r, 'exp')]);
+  r = parseText('05 JAN 22 L 01\nEXP: 07 OCT 26\nMFG: 2110 (18:39:15)', { today });
+  check('shift not applied when it would put MFG after EXP', field(r, 'exp') === '2026-10-07' && !r.warnings.some((x) => /one line above/.test(x)), field(r, 'exp'));
+  r = parseText('05 JAN 27\nEXP: 07 OCT 26\nMFG: 12 OCT 26', { today });
+  check('no shift when every label has its own date', field(r, 'exp') === '2026-10-07' && field(r, 'mfg') === '2026-10-12', [field(r, 'mfg'), field(r, 'exp')]);
+  r = parseText('MFG: 2110 (18:39:15)', { today });
+  check('"MFG: 2110" (batch) is not 02/01/2010', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+  r = parseText('MFG: RPB3.05+ST 14.95', { today });
+  check('price "3.05" is not March 2005', r.candidates.length === 0, r.candidates.map((c) => c.raw));
   r = parseText('EXP 061065', { today });
   check('implausible year (2065) on a digit code rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
 }

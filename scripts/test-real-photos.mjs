@@ -28,7 +28,8 @@ if (!fs.existsSync(path.join(dir, 'ground_truth.json'))) {
   console.log('No real photos in training/realtest/web - skipped.');
   process.exit(0);
 }
-const { photos } = JSON.parse(fs.readFileSync(path.join(dir, 'ground_truth.json'), 'utf8'));
+const only = process.argv.includes('--only') ? process.argv[process.argv.indexOf('--only') + 1] : null;
+const photos = JSON.parse(fs.readFileSync(path.join(dir, 'ground_truth.json'), 'utf8')).photos.filter((p) => !only || p.file.includes(only));
 const { ort } = await loadEngines();
 const worker = await createWorker('eng', 1, { langPath: path.join(root, 'public/tesseract/lang'), cachePath: path.join(root, 'training/.tess-cache') });
 
@@ -71,6 +72,7 @@ for (const p of photos) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${p.file.padEnd(18)} ${verdicts.join(',').padEnd(22) || '(no dates on it)'.padEnd(22)} ${
     m.angle ? `[turned ${m.angle}°] ` : ''}${show}${invented.length ? `  INVENTED: ${invented.map(({ c }) => c.raw).join(', ')}` : ''}`);
   if (verbose) console.log('       model:', JSON.stringify(m.lines.map((l) => l.text)).slice(0, 160));
+  if (verbose) console.log('       parsed:', parsed.candidates.map((c) => `${c.label || '-'}<${c.labelSource || ''}> ${c.raw}`).join(' | '), parsed.warnings.filter((x) => /label|shift/.test(x)).join(' '));
 }
 await worker.terminate();
 const pct = (n) => `${((100 * n) / Math.max(1, tally.dates)).toFixed(0)}%`;

@@ -3,20 +3,22 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "ExpiryGuard – webcam-based product expiry date scanner (local prototype)",
+  "description": "ExpiryGuard \u2013 webcam-based product expiry date scanner (local prototype)",
   "scripts": {
     "postinstall": "node scripts/copy-tesseract-assets.mjs",
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node scripts/test-date-parser.mjs && node scripts/test-scan-logic.mjs && node scripts/test-datecode-model.mjs",
-    "test:quick": "node scripts/test-date-parser.mjs && node scripts/test-scan-logic.mjs && node scripts/test-datecode-model.mjs --quick",
+    "test": "node scripts/test-date-parser.mjs && node scripts/test-scan-logic.mjs && node scripts/test-storage.mjs && node scripts/test-datecode-model.mjs",
+    "test:quick": "node scripts/test-date-parser.mjs && node scripts/test-scan-logic.mjs && node scripts/test-storage.mjs && node scripts/test-datecode-model.mjs --quick",
     "test:parser": "node scripts/test-date-parser.mjs",
     "test:scan": "node scripts/test-scan-logic.mjs",
     "test:model": "node scripts/test-datecode-model.mjs",
-    "compare:engines": "node scripts/compare-engines.mjs"
+    "compare:engines": "node scripts/compare-engines.mjs",
+    "test:storage": "node scripts/test-storage.mjs"
   },
   "dependencies": {
+    "@supabase/supabase-js": "2.118.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "onnxruntime-web": "^1.31.1",
     "react": "^18.3.1",

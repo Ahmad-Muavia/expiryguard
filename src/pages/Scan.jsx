@@ -4,7 +4,7 @@ import DateConfirmation from '../components/DateConfirmation.jsx';
 import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
-import { addProduct, loadProducts } from '../services/storageService.js';
+import { addProduct, buildScanRecord } from '../services/storageService.js';
 import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
 
 const STEPS = ['Show product', 'Reading', 'Check & save', 'Saved'];
@@ -23,7 +23,7 @@ function loadPrefs() {
  * whole picture (dates + product name) → check & correct → saved.
  * The camera is unmounted outside the "camera" stage, which stops the webcam.
  */
-export default function Scan({ onSaved, navigate }) {
+export default function Scan({ products = [], onSaved, navigate }) {
   const [prefs, setPrefs] = useState(loadPrefs);
   const [stage, setStage] = useState('camera'); // camera | analyzing | review | saved
   const [image, setImage] = useState(null);
@@ -38,6 +38,7 @@ export default function Scan({ onSaved, navigate }) {
   const [uploadError, setUploadError] = useState('');
   const [runId, setRunId] = useState(0);
   const runRef = useRef(0);
+  const sourceRef = useRef('camera'); // where the picture came from: camera | upload | manual
 
   useEffect(() => {
     try {
@@ -56,7 +57,7 @@ export default function Scan({ onSaved, navigate }) {
     setProgress({ status: 'Starting…', progress: 0 });
     setStage('analyzing');
     try {
-      const knownNames = loadProducts().map((p) => p.name);
+      const knownNames = products.map((p) => p.name);
       const result = await analyzeImage(img, { printType: prefs.printType, knownNames }, setProgress);
       if (runRef.current !== id) return; // cancelled or superseded
       setAnalysis(result);
@@ -81,6 +82,7 @@ export default function Scan({ onSaved, navigate }) {
 
   const manualEntry = () => {
     runRef.current++;
+    sourceRef.current = 'manual';
     setAnalysis({
       ocr: { text: '', confidence: null, lines: [] },
       parsed: { candidates: [], fields: {}, productNameGuess: '', productNameSuggestions: [], warnings: ['Reading was skipped. Enter the product details manually.'] },
@@ -95,17 +97,24 @@ export default function Scan({ onSaved, navigate }) {
     if (!file) return;
     setUploadError('');
     try {
-      analyze(await loadImageFile(file));
+      const img = await loadImageFile(file);
+      sourceRef.current = 'upload';
+      analyze(img);
     } catch (err) {
       setUploadError(err.message);
     }
   };
 
-  const handleSave = (values) => {
+  const handleSave = async (values) => {
     setSaving(true);
     setSaveError('');
     try {
-      const record = addProduct(values);
+      const source = sourceRef.current;
+      // photo and scan history go to the cloud database only (ignored in browser storage)
+      const record = await addProduct(values, {
+        photo: image,
+        scan: buildScanRecord(analysis, values, source),
+      });
       setSaved(record);
       onSaved();
       setStage('saved');
@@ -139,7 +148,10 @@ export default function Scan({ onSaved, navigate }) {
       {stage === 'camera' && (
         <section className="card">
           <CameraScanner
-            onCapture={(img) => analyze(img)}
+            onCapture={(img) => {
+              sourceRef.current = 'camera';
+              analyze(img);
+            }}
             autoDetect={prefs.autoDetect}
             onAutoDetectChange={(v) => setPrefs((p) => ({ ...p, autoDetect: v }))}
           />
@@ -247,12 +259,15 @@ export default function Scan({ onSaved, navigate }) {
           <div className="success-icon">✓</div>
           <h2>Product saved</h2>
           <p>
-            <strong>{saved.name}</strong> was saved.{' '}
+            <strong>{saved.name}</strong> was saved{saved.storage === 'cloud' ? ' to your account' : ''}.{' '}
             {(() => {
               const info = getExpiryInfo(saved.expiryDate || saved.bestBeforeDate);
               return `Status: ${STATUS_LABELS[info.status]}${info.daysRemaining !== null ? ` (${formatDaysRemaining(info.daysRemaining)})` : ''}.`;
             })()}
           </p>
+          {saved.saveWarnings?.map((w) => (
+            <div key={w} className="notice notice-warn">The product was saved, but: {w}</div>
+          ))}
           <div className="actions center">
             <button className="btn btn-primary" onClick={backToCamera}>Scan next product</button>
             <button className="btn btn-secondary" onClick={() => navigate('products')}>View My Products</button>

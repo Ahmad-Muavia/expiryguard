@@ -233,7 +233,8 @@ function compactDate(s) {
     const y = normYear(s.slice(2));
     const i = plausibleYear(y) ? monthInterp(y, +s.slice(0, 2), 'MMYY') : null;
     if (i) return { interpretations: [i], note: 'Printed without separators: read as MM YY (month, year). Please verify.' };
-    const j = day(s[0], s[1], s.slice(2), 'DMYY');
+    // a guess, so only for a year close to today ("MFG: 2110" batch code is not 02/01/2010)
+    const j = Math.abs(normYear(s.slice(2)) - parseToday.getFullYear()) <= 5 ? day(s[0], s[1], s.slice(2), 'DMYY') : null;
     return j
       ? { interpretations: [j], note: 'Printed without separators: MM YY would give an impossible month, so it was read as D M YY (day, month, year). Please check this one carefully.' }
       : null;
@@ -347,7 +348,7 @@ const DATE_PATTERNS = [
   //      5 digits  DMMYY     "61025"  -> 06/10/2025   (if the month is impossible: DDMYY, "16427" -> 16/04/2027)
   //      4 digits  MMYY      "1025"   -> 10/2025      (if the month is impossible: DMYY,  "6427"  -> 06/04/2027)
   //      8 digits  DDMMYYYY  "06102025", or YYYYMMDD "20251006"
-  //    Only next to a date label on the same line (M/E/P, MFG, EXP...), or - for 5, 6 and 8
+  //    Only next to a date label on the same line (M/E/P, MFG, EXP...), or - for 6 and 8
   //    digits - when the number is alone on its line (then the label is assumed and flagged).
   {
     kind: 'numeric-compact',
@@ -356,10 +357,11 @@ const DATE_PATTERNS = [
     re: /(?<![\d/\-:])(?<!\d\.)(\d{4,8})(?![\d/\-.]|\s?:\s?\d)/g,
     build(m) {
       const r = compactDate(m[1]);
-      // Alone on a line only in its primary reading (DDMMYY, DMMYY, DDMMYYYY), never through a
-      // fallback, and never a run of one repeated digit ("22222" is OCR noise, not 22/2/22).
-      const fallback = /^D{1,2}MY|^DMYY/.test(r?.interpretations[0].format || '');
-      return r ? { ...r, wholeLineOk: m[1].length >= 5 && !fallback && !/^(\d)\1+$/.test(m[1]) } : null;
+      // Alone on a line only as 6 or 8 digits (DDMMYY, DDMMYYYY), never a run of one repeated
+      // digit. 5 digits alone are too easily OCR noise ("20122" read from a smudge is not
+      // 02/01/2022): "71026" needs its label ("M 71026").
+      const len = m[1].length;
+      return r ? { ...r, wholeLineOk: (len === 6 || len === 8) && !/^(\d)\1+$/.test(m[1]) } : null;
     },
   },
   // 8) MM/YY – only accepted when a date label precedes it on the same line
@@ -369,7 +371,8 @@ const DATE_PATTERNS = [
     re: /(?<![\d/\-])(?<!\d\.)(\d{1,2})([/\-.])(\d{2})(?![/\-.]?\d)/g,
     build(m) {
       const i = monthInterp(normYear(m[3]), +m[1], `MM${m[2]}YY`);
-      return i ? { interpretations: [i], note: 'Read as MM/YY (month/year). Please verify.' } : null;
+      // a price such as "83.05" read as "3.05" is not March 2005: the year must be plausible
+      return i && plausibleYear(normYear(m[3])) ? { interpretations: [i], note: 'Read as MM/YY (month/year). Please verify.' } : null;
     },
   },
   // 9) Space as separator: "16 11 2027", "2027 11 16", "11 2027" - only after a date label
@@ -679,6 +682,44 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
       });
   } else if (orders.size > 1) {
     warnings.push('Dates on this label use conflicting formats. Please check each date carefully.');
+  }
+
+  // Pass 2b: inkjet print shifted one line up against the labels printed on the pack
+  // (Olper's milk: "05 JAN 27" above "EXP:", "EXP: 07 OCT 26", "MFG: 2110 (18:39:15)").
+  // Read as printed, the expiry would be the manufacturing date. Shifted only when the layout
+  // proves it: a date with no label on the line just above the first labelled line, the last
+  // label of the block has no date beside it, and after the shift the start date is before the end date.
+  {
+    const labelled = candidates.filter((c) => c.label && c.labelSource === 'same line');
+    const labelLines = [...new Set(labelled.map((c) => c.lineIndex))].sort((a, b) => a - b);
+    const first = labelLines[0];
+    if (labelLines.length && labelLines.every((li, k) => li === first + k)) {
+      const above = candidates.filter((c) => !c.label && c.lineIndex === first - 1);
+      const after = first + labelLines.length;
+      const lastLabels = after < lines.length ? perLine[after].labels : [];
+      const lastHasDate = candidates.some((c) => c.lineIndex === after);
+      if (above.length === 1 && lastLabels.length === 1 && !lastHasDate) {
+        // the date on line k belongs to the label on line k + 1
+        const moves = [{ c: above[0], label: perLine[first].labels[0] }];
+        labelLines.forEach((li) => {
+          const c = labelled.find((x) => x.lineIndex === li);
+          const next = li + 1 === after ? lastLabels[0] : perLine[li + 1].labels[0];
+          if (next) moves.push({ c, label: next });
+        });
+        const typeOf = (m) => m.label.type;
+        const startM = moves.find((m) => typeOf(m) === 'mfg' || typeOf(m) === 'pkd');
+        const endM = moves.find((m) => typeOf(m) === 'exp' || typeOf(m) === 'bb');
+        if (moves.every((m) => m.label) && startM && endM && olderOf(startM.c, endM.c) === startM.c) {
+          for (const { c, label } of moves) {
+            c.label = label.type;
+            c.labelText = label.text;
+            c.labelSource = 'label one line below (print shifted)';
+            c.notes.push(`The date print is shifted one line up against the printed labels: this date was matched to "${label.text}" on the line below. Please check.`);
+          }
+          warnings.push('The printed dates sit one line above their labels (the printer was misaligned). Each date was matched to the label below it. Please check before saving.');
+        }
+      }
+    }
   }
 
   // Pass 3: choose one candidate per field type

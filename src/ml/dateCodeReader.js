@@ -145,7 +145,16 @@ export function planLines(gray, w, h, inputHeight = 32, polarity = 'auto') {
   const items = cand
     .map((ln) => ({ ln, ext: extractLine(img.gray, img.w, img.h, det.angle, ln, inputHeight) }))
     .filter((it) => it.ext.width >= 12);
-  return { det, toOrig, items };
+  const plan = { det, toOrig, items };
+  // a nearby deskew angle that separates more lines (see detectFromPoints): planned as well
+  if (det.alt) {
+    const altDet = { ...det.alt, polarity: det.polarity };
+    const altItems = altDet.lines.slice(0, MAX_LINES)
+      .map((ln) => ({ ln, ext: extractLine(img.gray, img.w, img.h, altDet.angle, ln, inputHeight) }))
+      .filter((it) => it.ext.width >= 12);
+    if (altItems.length) plan.alt = { det: altDet, toOrig, items: altItems };
+  }
+  return plan;
 }
 
 /**
@@ -222,9 +231,10 @@ export function planCandidates(gray, w, h, inputHeight = 32) {
   const bd = boxes(dark);
   const bl = boxes(light);
   const same = bd.length === bl.length && bd.every((b) => bl.some((c) => iou(b, c) > 0.6));
-  if (same || !light.items.length) return [dark];
-  if (!dark.items.length) return [light];
-  return [dark, light];
+  const withAlt = (plans) => plans.flatMap((p) => (p.alt ? [p, p.alt] : [p]));
+  if (same || !light.items.length) return withAlt([dark]);
+  if (!dark.items.length) return withAlt([light]);
+  return withAlt([dark, light]);
 }
 
 /** Of several assembled results, keep the one with the most confidently read characters. */
@@ -264,11 +274,19 @@ export function planImage(gray, w, h, inputHeight = 32, { mode = 'auto' } = {}) 
   if (closeUp) groups.push({ plans: planCandidates(gray, w, h, inputHeight), box: { x0: 0, y0: 0 }, scale: 1, whole: true });
   if (mode !== 'whole') {
     for (const r of regions) {
-      const scale = regionScale(r.lineH);
-      const crop = cropScale(gray, w, h, r, scale);
-      if (crop.w < 12 || crop.h < 8) continue;
-      const plans = planCandidates(crop.gray, crop.w, crop.h, inputHeight);
-      if (plans.some((p) => p.items.length)) groups.push({ plans, box: r, scale });
+      const scales = [regionScale(r.lineH)];
+      // The line height of a block of several closely printed, slightly turned lines is easily
+      // overestimated (they blur into one band): a 4-line inkjet block on a milk carton measured
+      // 85 px for 30 px text and was shrunk until unreadable. A region that would be shrunk but is
+      // clearly several lines tall is also read at its own size; overlapping lines from the two
+      // readings are de-duplicated by the model's confidence (finishLines).
+      if (scales[0] < 1 && r.y1 - r.y0 > 2.2 * r.lineH) scales.push(1);
+      for (const scale of scales) {
+        const crop = cropScale(gray, w, h, r, scale);
+        if (crop.w < 12 || crop.h < 8) continue;
+        const plans = planCandidates(crop.gray, crop.w, crop.h, inputHeight);
+        if (plans.some((p) => p.items.length)) groups.push({ plans, box: r, scale });
+      }
     }
   }
   return { groups, regions };
@@ -360,6 +378,20 @@ function finishLines(all, detection) {
   for (const l of [...all].sort((a, b) => lineValue(b) - lineValue(a))) {
     if (kept.some((k) => isDuplicate(l, k))) continue;
     kept.push(l);
+  }
+  // A reading of two lines squeezed into one crop (from a region read at two scales) spans two or
+  // more lines that were read on their own: it is dropped. ("ExP:0705c/6 27" over "05 JAN 27" and
+  // "EXP: 07 OCT 26" on a milk carton.)
+  const spans = (l, k) => {
+    const cy = (k.bbox.y0 + k.bbox.y1) / 2;
+    const ox = Math.min(l.bbox.x1, k.bbox.x1) - Math.max(l.bbox.x0, k.bbox.x0);
+    return k !== l && cy > l.bbox.y0 && cy < l.bbox.y1 && ox > 0.5 * (k.bbox.x1 - k.bbox.x0) &&
+      k.bbox.y1 - k.bbox.y0 < 0.75 * (l.bbox.y1 - l.bbox.y0);
+  };
+  for (let i = kept.length - 1; i >= 0; i--) {
+    const l = kept[i];
+    const inside = kept.filter((k) => spans(l, k));
+    if (inside.length >= 2 && inside.every((k) => k.confidence >= l.confidence - 5)) kept.splice(i, 1);
   }
   // rows top to bottom (lines overlapping vertically by half are one row), then left to right
   kept.sort((a, b) => a.bbox.y0 - b.bbox.y0);
