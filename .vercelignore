@@ -1,0 +1,5 @@
+# Not part of the website: offline model training (Python/PyTorch), docs, local data
+training/
+docs/
+memory.md
+.env.local

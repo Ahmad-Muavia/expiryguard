@@ -35,6 +35,28 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-11-12 – Vercel deployment fix
+
+- **What:**
+  - `vercel.json` rewritten as a single static Vite site: `framework: vite`, `npm run build`,
+    output `dist`, plus cache headers for the model, ONNX Runtime and Tesseract files.
+  - The `services` block was removed. It declared `training/` as a Python service, which made the
+    build fail with `[MISSING_SERVICE_CONFIG] Service "training" ... must specify an "entrypoint"`.
+  - New `.vercelignore` (training/, docs/, memory.md, .env.local).
+- **Why:** `training/` is offline PyTorch training, not a web service, and is far too large for
+  Vercel's Python functions. The app is a static site: all reading runs in the browser.
+- **Tested:** `vercel.json` parses, and `npm run build` produces `dist/` with `models/`, `ort/` and
+  `tesseract/` (67 MB). Not tested: an actual Vercel build (needs your push).
+- **Review notes:**
+  - The committed `.env.example` on GitHub contains the real Supabase URL and publishable key; the
+    local copy is empty but not committed. A publishable/anon key is public by design (it ships in
+    the browser bundle; RLS protects the data), but the template should be committed empty.
+  - On Vercel, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` as environment variables, then
+    redeploy (Vite builds them into the site).
+  - In Supabase → Authentication → URL Configuration, set the Site URL to the Vercel address so
+    confirmation emails link there.
+- **Files:** `vercel.json`, `.vercelignore` (new).
+
 ### 2026-11-12 – Cloud database (Supabase), model v5 deployed
 
 **Status: code done, browser-mode and logic tested. The cloud mode is NOT tested yet: it needs your
