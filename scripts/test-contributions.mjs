@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {toCsv} from '../contributions/export/export.mjs';
+import {validRetailBarcode,lookupProduct} from '../contributions/barcode/barcode.mjs';
+import {scanBatch} from '../contributions/batch/batch.mjs';
+import {dueReminders} from '../contributions/email/reminders.mjs';
+import {sendReminders} from '../contributions/email/send-reminders.mjs';
+assert.ok(toCsv([{name:'=1+1'}]).includes("'=1+1"));
+assert.ok(toCsv([{name:'Milk, "fresh"'}]).includes('"Milk, ""fresh"""'));
+assert.equal(validRetailBarcode('4006381333931'),true);assert.equal(validRetailBarcode('4006381333932'),false);
+const batch=await scanBatch([{name:'a.png',type:'image/png',size:1},{name:'bad',type:'text/plain',size:1}],async()=>({name:'Milk'}));assert.equal(batch[0].ok,true);assert.equal(batch[1].ok,false);
+const products=[{id:1,name:'Milk',expiryDate:'2026-12-07'},{id:2,name:'Juice',expiryDate:'2026-12-08'}];assert.equal(dueReminders(products,'2026-12-06').length,1);assert.equal(dueReminders([{expiryDate:'2026-02-30'}],'2026-02-23').length,0);
+const keys=new Set();const args={recipient:'test@example.com',products,today:'2026-12-06',apiKey:'fake',from:'test@example.com',claim:async k=>{if(keys.has(k))return false;keys.add(k);return true;},release:async k=>keys.delete(k),fetcher:async()=>({ok:true})};assert.equal((await sendReminders(args)).length,1);assert.equal((await sendReminders(args)).length,0);
+console.log('PASS: export, barcode checksum, batch scanning, reminder dates and mocked email deduplication');
