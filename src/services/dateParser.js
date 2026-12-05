@@ -52,7 +52,7 @@ const MONTH_RE =
 // What must follow a single-letter label: a numeric date or a month-name date.
 // Also compact codes ("M 71026", "E 6427", "M 021026") and space-separated ones ("E 6 10 25").
 const SINGLE_LETTER_DATE_AHEAD = String.raw
-  `\s?[:.]?\s?(?:\d{1,4}\s?[/.-]\s?\d|\d{1,2}[\s.\-/]?${MONTH_RE}|${MONTH_RE}[\s.\-/']?\d{2}|\d{4,8}(?![\d/.\-:])|\d{1,2} \d{1,2} \d{2}(?!\d))`;
+  `\s?[:.-]?\s?(?:\d{1,4}\s?[/.-]\s?\d|\d{1,2}[\s.\-/]?${MONTH_RE}|${MONTH_RE}[\s.\-/']?\d{2}|\d{4,8}(?![\d/.\-:])|\d{1,2} \d{1,2} \d{2}(?!\d))`;
 
 const LABEL_PATTERNS = [
   {
@@ -425,7 +425,7 @@ const DATE_PATTERNS = [
     kind: 'numeric-space-my',
     sameLineLabel: true,
     requiresLabel: true,
-    re: new RegExp(String.raw`(?<![\d/\-.:])(\d{1,2}) (\d{4})` + YEAR_END + String.raw`(?![/\-. ]?\d)`, 'g'),
+    re: new RegExp(String.raw`(?<![\d/\-.:])(\d{1,2}) (\d{4})` + YEAR_END + String.raw`(?![/\-.]?\d)`, 'g'),
     build(m) {
       const i = monthInterp(+m[2], +m[1], 'MM YYYY');
       return i ? { interpretations: [i] } : null;
@@ -638,6 +638,32 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         }
       }
 
+      // (d) label on the line below (column layouts like "05 2026  04 2028" / "MFG  EXP")
+      if (!label && li < lines.length - 1) {
+        const next = perLine[li + 1];
+        const nextLine = lines[li + 1];
+        const free = next.labels.filter((l) => !next.dates.some((pd) => pd.start >= l.end));
+        if (free.length) {
+          const dBox = unionBox(wordsInRange(line, d.start, d.end));
+          const withBoxes = free.map((l) => ({ ...l, box: unionBox(wordsInRange(nextLine, l.start, l.end)) }));
+          if (dBox && withBoxes.every((l) => l.box)) {
+            label = withBoxes.sort(
+              (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
+            )[0];
+            labelSource = 'line below (aligned by position)';
+          } else if (free.length === dates.length) {
+            const k = dates.indexOf(d);
+            if (free[k]) {
+              label = free[k];
+              labelSource = 'line below (column order)';
+            }
+          } else if (free.length === 1 && dates.length === 1) {
+            label = free[0];
+            labelSource = 'line below';
+          }
+        }
+      }
+
       // Skip dates preceded by a non-date keyword (LOT, BATCH, SN, etc.)
       if (!label) {
         const textBefore = line.norm.slice(Math.max(0, d.start - 40), d.start);
@@ -646,12 +672,12 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
 
       // A bare digit code alone on its line ("71026" under a smudged "M") is still a date.
       const wholeLine = !!d.wholeLineOk && line.norm.trim() === d.raw;
-      if (d.requiresLabel && !label && !wholeLine) return; // ignore unlabeled MM/YY (too risky)
-      // digits without separators are easily made from OCR noise: only next to their own label
+      if (d.requiresLabel && !label && !wholeLine) return;
       if (d.sameLineLabel && labelSource !== 'same line') {
-        if (!wholeLine) return;
-        label = null; // a label on the line above is not trusted for a bare digit code
-        labelSource = null;
+        const columnLayout = labelSource && (labelSource.includes('column order') || labelSource.includes('aligned'));
+        if (columnLayout) { /* column association is reliable enough */ }
+        else if (!wholeLine) return;
+        else { label = null; labelSource = null; }
       }
 
       // ---- Confidence ----------------------------------------------------

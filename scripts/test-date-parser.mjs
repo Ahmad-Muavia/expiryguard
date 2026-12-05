@@ -345,5 +345,32 @@ check('YYYY/MMM/DD uses day precision', field(r, 'exp') === '2026-12-15', field(
 r = parseText('MFG 2025 JANUARY 10\nEXP 2027 NOVEMBER 16');
 check('YYYY MONTH DD full text', field(r, 'mfg') === '2025-01-10' && field(r, 'exp') === '2027-11-16', [field(r, 'mfg'), field(r, 'exp')]);
 
+// Dash after single-letter labels: M- 25 09 26, E- 22 07 27
+console.log('Single-letter labels with dash separator');
+r = parseText('M- 25 09 26');
+check('M- recognized as MFG label', field(r, 'mfg') === '2026-09-25', field(r, 'mfg'));
+
+r = parseText('E- 22 07 27');
+check('E- recognized as EXP label', field(r, 'exp') === '2027-07-22', field(r, 'exp'));
+
+r = parseText('M- 25 09 26 B#1 13\nE- 22 07 27 08:47');
+check('two-line M-/E- with trailing noise', field(r, 'mfg') === '2026-09-25' && field(r, 'exp') === '2027-07-22',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
+// Labels on the line BELOW the dates (column layout, values above labels)
+console.log('Labels below dates (column layout)');
+r = parseText('2028-05-20 2029-01-15\nMFG EXP');
+check('labels below: MFG and EXP paired by column order',
+  field(r, 'mfg') === '2028-05-20' && field(r, 'exp') === '2029-01-15',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
+r = parseText('2027-11-01\nEXP');
+check('single label below single date', field(r, 'exp') === '2027-11-01', field(r, 'exp'));
+
+r = parseText('05 2026 04 2028\nMFG EXP');
+check('space-separated MM YYYY with labels below (column order)',
+  field(r, 'mfg') === '2026-05' && field(r, 'exp') === '2028-04',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
 process.exit(failures ? 1 : 0);
