@@ -265,5 +265,85 @@ console.log('Digit-count rules and DD/MM/YYYY (user formats for 6 Oct 2025)');
   check('implausible year (2065) on a digit code rejected', r.candidates.length === 0, r.candidates.map((c) => c.raw));
 }
 
+console.log('--- PDF improvement report: new format coverage ---');
+
+// Test case 01: EXP 2026/DEC -> December 2026, month precision
+r = parseText('EXP 2026/DEC');
+check('YYYY/MMM: EXP 2026/DEC -> 2026-12 month', field(r, 'exp') === '2026-12', field(r, 'exp'));
+
+r = parseText('EXP 2026-DEC');
+check('YYYY-MMM: EXP 2026-DEC -> 2026-12 month', field(r, 'exp') === '2026-12', field(r, 'exp'));
+
+r = parseText('EXP 2026 DEC');
+check('YYYY MMM: EXP 2026 DEC -> 2026-12 month', field(r, 'exp') === '2026-12', field(r, 'exp'));
+
+r = parseText('EXP 2026.DEC');
+check('YYYY.MMM: EXP 2026.DEC -> 2026-12 month', field(r, 'exp') === '2026-12', field(r, 'exp'));
+
+r = parseText('MFG 2025/JAN EXP 2026/JAN');
+check('YYYY/MMM pair: roles and month precision', field(r, 'mfg') === '2025-01' && field(r, 'exp') === '2026-01', [field(r, 'mfg'), field(r, 'exp')]);
+
+// Test case 16: LOT 20261231; no EXP -> lot only, not a date
+r = parseText('LOT 20261231\nSN 120627');
+check('LOT number not read as date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('LOT 2026-12-31');
+check('LOT with separators not read as date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('BATCH 2026-12-31');
+check('BATCH number not read as date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('SN 2026-12-31');
+check('SN number not read as date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('BARCODE 20261231');
+check('BARCODE number not read as date', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('LOT 12345\nEXP 2027-01-15');
+check('LOT excluded but EXP still recognized', r.candidates.length === 1 && field(r, 'exp') === '2027-01-15', field(r, 'exp'));
+
+// Test case 10: invalid dates rejected
+r = parseText('EXP 29/02/2027');
+check('reject invalid leap date (2027 not leap)', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('EXP 31/04/2026');
+check('reject invalid date (Apr has 30 days)', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('EXP 29/02/2028');
+check('accept valid leap date (2028 is leap)', field(r, 'exp') === '2028-02-29', field(r, 'exp'));
+
+// Test case 11: invalid month rejected
+r = parseText('EXP 00/2026');
+check('reject month 00', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+r = parseText('EXP 13/2026');
+check('reject month 13', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+// Test case 12: MFG after EXP -> conflict warning
+r = parseText('MFG 2028-06-15\nEXP 2027-06-15');
+check('MFG after EXP: conflict warning', r.warnings.some((w) => /manufacturing date appears to be.*after the expiry/i.test(w)), r.warnings);
+
+// Test case 17: EXP and best before on same label -> separate fields
+r = parseText('EXP 2027-12-31\nBEST BEFORE 2027-06-30');
+check('EXP and BB separate fields', field(r, 'exp') === '2027-12-31' && field(r, 'bb') === '2027-06-30', [field(r, 'exp'), field(r, 'bb')]);
+
+// Arabic-Indic digit normalization
+r = parseText('EXP ۲۰۲۸/۰۴');
+check('Arabic-Indic: EXP ۲۰۲۸/۰۴ -> 2028-04', field(r, 'exp') === '2028-04', field(r, 'exp'));
+
+r = parseText('EXP ٢٠٢٨-٠٤');
+check('Eastern Arabic-Indic: EXP ٢٠٢٨-٠٤ -> 2028-04', field(r, 'exp') === '2028-04', field(r, 'exp'));
+
+// Non-date text near dates should not interfere
+r = parseText('PRICE 2026.00\nTEL 012-2026123\nCOPYRIGHT 2025');
+check('PRICE/TEL/COPYRIGHT not dates', r.candidates.length === 0, r.candidates.map((c) => c.raw));
+
+// Test that YYYY MMM with day still uses day pattern (3b wins over 3c)
+r = parseText('EXP 2026/DEC/15');
+check('YYYY/MMM/DD uses day precision', field(r, 'exp') === '2026-12-15', field(r, 'exp'));
+
+r = parseText('MFG 2025 JANUARY 10\nEXP 2027 NOVEMBER 16');
+check('YYYY MONTH DD full text', field(r, 'mfg') === '2025-01-10' && field(r, 'exp') === '2027-11-16', [field(r, 'mfg'), field(r, 'exp')]);
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
 process.exit(failures ? 1 : 0);

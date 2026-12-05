@@ -79,8 +79,21 @@ const LABEL_PATTERNS = [
 ];
 
 // ---------------------------------------------------------------------------
+// Non-date prefixes: numbers after these keywords are lot/batch/serial codes,
+// prices, phone numbers or barcodes — not dates. Checked after label association.
+// ---------------------------------------------------------------------------
+const NON_DATE_WORDS = /(?:LOT|BATCH|BN|B\.?\s?N|SN|S\.?\s?N|SERIAL|BARCODE|BAR\s*CODE|COPYRIGHT|PRICE|MRP|TEL|TELEPHONE|PHONE|REG\.?\s*NO|SR\.?\s*NO)\.?\s*[:.]?\s*$/;
+
+// ---------------------------------------------------------------------------
 // Text normalisation (length-preserving so character offsets stay valid)
 // ---------------------------------------------------------------------------
+
+/** Normalize Arabic-Indic (٠١٢…٩) and Extended Arabic-Indic (۰۱۲…۹) digits to ASCII 0-9. */
+function normalizeArabicIndic(text) {
+  return text
+    .replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x0660))
+    .replace(/[۰-۹]/g, (c) => String(c.charCodeAt(0) - 0x06F0));
+}
 
 /** Fix common OCR confusions inside digit-heavy runs: O->0, I/l/|->1, S->5. */
 function fixDigitRuns(text) {
@@ -133,7 +146,7 @@ export function normalizeLine(text) {
   // toUpperCase is length-preserving for the characters we care about; guard anyway.
   let up = text.toUpperCase();
   if (up.length !== text.length) up = text.replace(/[a-z]/g, (c) => c.toUpperCase());
-  return fixDateShapes(fixMonthNames(fixDigitRuns(up)));
+  return fixDateShapes(fixMonthNames(fixDigitRuns(normalizeArabicIndic(up))));
 }
 
 // ---------------------------------------------------------------------------
@@ -301,7 +314,16 @@ const DATE_PATTERNS = [
       return i ? { interpretations: [i] } : null;
     },
   },
-  // 3c) DD MMM with no year ("USE BY 03 MAR 15:31", "BEST BEFORE 18 SEP"): the year is assumed
+  // 3c) YYYY/MMM – year first, month name, no day: "2026/DEC", "2026-JAN", "2026 DEC"
+  {
+    kind: 'text-ym',
+    re: new RegExp(`(?<!\\d)(\\d{4})[\\s\\-/.,]*${MONTH_RE}(?![A-Z])(?![\\s\\-/.,]*\\d{1,2}(?!\\d|\\s?:\\s?\\d))`, 'g'),
+    build(m) {
+      const i = monthInterp(+m[1], MONTHS[m[2]], 'YYYY MMM');
+      return i ? { interpretations: [i] } : null;
+    },
+  },
+  // 3d) DD MMM with no year ("USE BY 03 MAR 15:31", "BEST BEFORE 18 SEP"): the year is assumed
   //     (this year, adjusted once the label is known) and clearly flagged for the user to check.
   {
     kind: 'text-dm',
@@ -616,6 +638,12 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         }
       }
 
+      // Skip dates preceded by a non-date keyword (LOT, BATCH, SN, etc.)
+      if (!label) {
+        const textBefore = line.norm.slice(Math.max(0, d.start - 40), d.start);
+        if (NON_DATE_WORDS.test(textBefore)) return;
+      }
+
       // A bare digit code alone on its line ("71026" under a smudged "M") is still a date.
       const wholeLine = !!d.wholeLineOk && line.norm.trim() === d.raw;
       if (d.requiresLabel && !label && !wholeLine) return; // ignore unlabeled MM/YY (too risky)
@@ -839,6 +867,15 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
           c.resolvedBy = why;
         }
       }
+    }
+  }
+
+  // Pass 4b: warn when the manufacturing date is after the expiry date (conflict, no swap)
+  if (startC && endC) {
+    const sv = startC.selected !== null ? startC.interpretations[startC.selected].value : null;
+    const ev = endC.selected !== null ? endC.interpretations[endC.selected].value : null;
+    if (sv && ev && sv >= ev) {
+      warnings.push('The manufacturing date appears to be on or after the expiry date. Please check both dates — if the labels are wrong, reassign them below.');
     }
   }
 
