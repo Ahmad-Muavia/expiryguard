@@ -286,6 +286,7 @@ input:focus, select:focus { outline: 2px solid #86efac; border-color: var(--gree
 .camera-overlay rect { fill: none; stroke-width: 3; vector-effect: non-scaling-stroke; }
 .camera-overlay .box-text { stroke: rgba(255, 255, 255, 0.55); stroke-dasharray: 6 4; }
 .camera-overlay .box-date { stroke: #4ade80; stroke-width: 4; fill: rgba(74, 222, 128, 0.12); }
+.camera-overlay .box-barcode { stroke: #38bdf8; stroke-width: 4; fill: rgba(56, 189, 248, 0.15); }
 .live-status {
   position: absolute; left: 50%; bottom: 0.75rem; transform: translateX(-50%); max-width: calc(100% - 1.5rem);
   display: flex; align-items: center; gap: 0.5rem; padding: 0.45rem 0.9rem; border-radius: 999px;
@@ -300,11 +301,25 @@ input:focus, select:focus { outline: 2px solid #86efac; border-color: var(--gree
 .scan-settings summary { cursor: pointer; color: var(--gray); }
 .scan-settings[open] { display: flex; flex-direction: column; gap: 0.5rem; }
 .analyzing { display: flex; flex-direction: column; gap: 1rem; }
+.name-step h3 { margin: 0.75rem 0 0.5rem; }
+.name-step .name-input { width: 100%; padding: 0.6rem 0.75rem; font-size: 1rem; border: 2px solid var(--border); border-radius: 8px; box-sizing: border-box; }
+.name-step .name-input:focus { border-color: var(--green); outline: none; }
+.name-step .saved-names { margin-top: 0.75rem; }
+.name-step .name-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.35rem; }
 .suggestions { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.4rem; }
 .chip { border: 1px solid var(--border); background: #fff; border-radius: 999px; padding: 0.2rem 0.75rem; font-size: 0.85rem; cursor: pointer; }
 .chip:hover { border-color: var(--green); }
 .chip-active { background: var(--green-light); border-color: var(--green); color: var(--green-dark); font-weight: 600; }
 @media (max-width: 640px) { .live-status { font-size: 0.8rem; bottom: 0.4rem; } }
+
+/* Barcode detection */
+.barcode-status { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.75rem; background: var(--blue-light); border-radius: var(--radius); font-size: 0.9rem; flex-wrap: wrap; }
+.barcode-badge { background: #0284c7; color: #fff; font-size: 0.75rem; font-weight: 700; padding: 0.15rem 0.5rem; border-radius: 999px; white-space: nowrap; }
+.barcode-value { font-family: monospace; font-size: 0.85rem; color: var(--gray); }
+.barcode-name { font-weight: 600; color: var(--text); }
+.barcode-found { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; background: var(--blue-light); border-radius: var(--radius); margin-bottom: 0.75rem; }
+.barcode-found-info { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.9rem; }
+.barcode-thumb { width: 48px; height: 48px; object-fit: contain; border-radius: 6px; background: #fff; flex: none; }
 
 /* Account (cloud database) */
 .account { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }

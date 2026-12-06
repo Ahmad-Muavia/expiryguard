@@ -86,6 +86,7 @@ function candidatesFrom(lines, engine) {
     const a = alnum(text);
     if (l < 3 || l / Math.max(1, a) < 0.75) return; // codes, prices, dates
     if (/\d{1,2}\s*[/.\-]\s*\d{1,2}/.test(text)) return;
+    if (/^([Il|1])\1*$/i.test(text.replace(/\s/g, ''))) return; // barcode stripes read as I/l/|
     const confs = (line.words || []).map((w) => w.confidence).filter((c) => typeof c === 'number');
     const conf = confs.length ? confs.reduce((s, c) => s + c, 0) / confs.length : line.confidence ?? 70;
     if (conf < 40) return;

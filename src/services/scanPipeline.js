@@ -6,7 +6,7 @@
 import { recognizeImage } from './ocrService.js';
 import { readWithModel, toGray } from './dateCodeService.js';
 import { readRobust, readAtAngle, createAngleCycle } from './robustRead.js';
-import { enhanceForOcr } from './imageProcessing.js';
+import { enhanceForOcr, rotateImage } from './imageProcessing.js';
 import { parseOcrLines } from './dateParser.js';
 import { combineResults } from './combineResults.js';
 
@@ -28,7 +28,6 @@ async function tesseractPass(image, enhance, onProgress) {
   if (enhance) ({ dataUrl: input, scale } = await enhanceForOcr(image));
   const r = await recognizeImage(input, onProgress, { psm: '3' });
   if (scale !== 1) {
-    // boxes back to the coordinates of the original photo (same as the model's)
     const tf = (b) => b && { x0: b.x0 / scale, y0: b.y0 / scale, x1: b.x1 / scale, y1: b.y1 / scale };
     r.lines = r.lines.map((l) => ({ ...l, bbox: tf(l.bbox), words: l.words.map((w) => ({ ...w, bbox: tf(w.bbox) })) }));
   }
@@ -56,7 +55,7 @@ async function modelPass(image, onProgress) {
  * @returns {Promise<{ ocr: {text, confidence, lines, mode, alternative?}, parsed }>}
  *          parsed = dateParser result + productNameSuggestions from all engines
  */
-export async function analyzeImage(image, { printType = 'auto', enhance = true, knownNames = [] } = {}, onProgress) {
+async function analyzeOnce(image, { printType = 'auto', enhance = true, knownNames = [] } = {}, onProgress) {
   const progress = { model: 0, normal: 0 };
   const status = { model: '', normal: '' };
   const want = printType === 'auto' ? ['model', 'normal'] : [printType];
@@ -80,8 +79,22 @@ export async function analyzeImage(image, { printType = 'auto', enhance = true, 
   const done = (await Promise.all(tasks)).filter((t) => t.ok).map((t) => t.r);
   if (!done.length) throw (await Promise.all(tasks)).find((t) => !t.ok).err;
 
-  const { ocr, parsed } = combineResults(done, { knownNames });
-  return { ocr, parsed };
+  return combineResults(done, { knownNames });
+}
+
+export async function analyzeImage(image, opts = {}, onProgress) {
+  const result = await analyzeOnce(image, opts, onProgress);
+  if (result.parsed.fields.exp || result.parsed.fields.bb) return result;
+
+  let best = result;
+  for (const angle of [90, -90, 180]) {
+    onProgress?.({ status: `No date found; trying image rotated ${angle}°…`, progress: 0.85 });
+    const rotated = await rotateImage(image, angle);
+    const r = await analyzeOnce(rotated, opts, null);
+    if (r.parsed.fields.exp || r.parsed.fields.bb) return r;
+    if (r.parsed.candidates.length > best.parsed.candidates.length) best = r;
+  }
+  return best;
 }
 
 /**

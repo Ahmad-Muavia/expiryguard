@@ -52,7 +52,7 @@ const MONTH_RE =
 // What must follow a single-letter label: a numeric date or a month-name date.
 // Also compact codes ("M 71026", "E 6427", "M 021026") and space-separated ones ("E 6 10 25").
 const SINGLE_LETTER_DATE_AHEAD = String.raw
-  `\s?[:.-]?\s?(?:\d{1,4}\s?[/.-]\s?\d|\d{1,2}[\s.\-/]?${MONTH_RE}|${MONTH_RE}[\s.\-/']?\d{2}|\d{4,8}(?![\d/.\-:])|\d{1,2} \d{1,2} \d{2}(?!\d))`;
+  `\s?[:.-]?\s?(?:\d{1,4}\s?[/.-]\s?\d|\d{1,2}[\s.\-/]?${MONTH_RE}|${MONTH_RE}[\s.\-/']?\d{2}|\d{4,8}(?![\d/.\-:])|\d{1,2} \d{1,2} \d{2}(?!\d)|\d{1,2} \d{2,4}(?!\d))`;
 
 const LABEL_PATTERNS = [
   {
@@ -142,11 +142,15 @@ function fixDateShapes(text) {
   );
 }
 
+function fixLabelDash(text) {
+  return text.replace(/(?<![A-Z])([MEP])-(?=\s?\d)/g, '$1 ');
+}
+
 export function normalizeLine(text) {
   // toUpperCase is length-preserving for the characters we care about; guard anyway.
   let up = text.toUpperCase();
   if (up.length !== text.length) up = text.replace(/[a-z]/g, (c) => c.toUpperCase());
-  return fixDateShapes(fixMonthNames(fixDigitRuns(normalizeArabicIndic(up))));
+  return fixDateShapes(fixMonthNames(fixDigitRuns(fixLabelDash(normalizeArabicIndic(up)))));
 }
 
 // ---------------------------------------------------------------------------
@@ -407,6 +411,23 @@ const DATE_PATTERNS = [
     build(m) {
       const r = numericTriple(m[1], m[2], m[3], ' ');
       if (!r || !r.interpretations.every((i) => plausibleYear(+i.value.slice(0, 4)))) return null;
+      // If the last part is 2-digit and followed by " DD" (space + 2 digits), the two together
+      // may be a time without colon (e.g. "21 22" = 21:22). Drop the last part and use MM YY.
+      if (m[3].length === 2) {
+        const after = m.input.slice(m.index + m[0].length);
+        if (/^ \d{2}(?!\d)/.test(after)) {
+          const hh = +m[3], mm = +after.slice(1, 3);
+          if (hh < 24 && mm < 60) {
+            const my = monthInterp(normYear(m[2]), +m[1], 'MM YY');
+            if (my && plausibleYear(normYear(m[2]))) {
+              // Shorten the match so it only consumes "MM YY", not the time digits
+              m[0] = `${m[1]} ${m[2]}`;
+              return { interpretations: [my], note: 'Followed by what looks like a time; read as MM YY.' };
+            }
+            return null;
+          }
+        }
+      }
       return { ...r, wholeLineOk: true, note: 'Separated by spaces. Please verify.' };
     },
   },
@@ -638,12 +659,23 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         }
       }
 
-      // (d) label on the line below (column layouts like "05 2026  04 2028" / "MFG  EXP")
-      if (!label && li < lines.length - 1) {
-        const next = perLine[li + 1];
-        const nextLine = lines[li + 1];
-        const free = next.labels.filter((l) => !next.dates.some((pd) => pd.start >= l.end));
-        if (free.length) {
+      // (d) label on a line below (column layouts like "05 2026" / "04 2028" / "LOT MFG EXP")
+      //     Search up to 3 lines down, skipping lines that have only dates and no labels.
+      if (!label) {
+        for (let below = li + 1; below < Math.min(li + 4, lines.length); below++) {
+          const next = perLine[below];
+          const nextLine = lines[below];
+          const free = next.labels.filter((l) => !next.dates.some((pd) => pd.start >= l.end));
+          if (!free.length) {
+            if (next.dates.length) continue; // skip date-only lines (vertical column layouts)
+            break; // empty line or text-only line with no labels — stop searching
+          }
+          // Collect all dates from consecutive date lines above the label line
+          const allDates = [];
+          for (let k = below - 1; k >= 0; k--) {
+            if (perLine[k].dates.length) allDates.unshift(...perLine[k].dates);
+            else break;
+          }
           const dBox = unionBox(wordsInRange(line, d.start, d.end));
           const withBoxes = free.map((l) => ({ ...l, box: unionBox(wordsInRange(nextLine, l.start, l.end)) }));
           if (dBox && withBoxes.every((l) => l.box)) {
@@ -651,16 +683,17 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
               (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
             )[0];
             labelSource = 'line below (aligned by position)';
-          } else if (free.length === dates.length) {
-            const k = dates.indexOf(d);
-            if (free[k]) {
+          } else if (free.length === allDates.length) {
+            const k = allDates.indexOf(d);
+            if (k >= 0 && free[k]) {
               label = free[k];
               labelSource = 'line below (column order)';
             }
-          } else if (free.length === 1 && dates.length === 1) {
+          } else if (free.length === 1 && allDates.length === 1) {
             label = free[0];
             labelSource = 'line below';
           }
+          break; // found a line with labels — stop searching
         }
       }
 

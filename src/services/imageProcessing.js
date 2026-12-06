@@ -160,15 +160,22 @@ export async function enhanceDotMatrix(dataUrl, { blur = 0.01, offset = 12, targ
   return out.toDataURL('image/png');
 }
 
+/** Rotate an image by `degrees` (90, -90, 180) and return a data URL. */
+export async function rotateImage(dataUrl, degrees = 90) {
+  const img = await loadImage(dataUrl);
+  const rad = (degrees * Math.PI) / 180;
+  const swap = degrees === 90 || degrees === -90;
+  const canvas = document.createElement('canvas');
+  canvas.width = swap ? img.height : img.width;
+  canvas.height = swap ? img.width : img.height;
+  const ctx = canvas.getContext('2d');
+  ctx.translate(canvas.width / 2, canvas.height / 2);
+  ctx.rotate(rad);
+  ctx.drawImage(img, -img.width / 2, -img.height / 2);
+  return canvas.toDataURL('image/png');
+}
+
 /** Rotate an image by 90° clockwise (for labels printed sideways). */
 export async function rotate90(dataUrl) {
-  const img = await loadImage(dataUrl);
-  const canvas = document.createElement('canvas');
-  canvas.width = img.height;
-  canvas.height = img.width;
-  const ctx = canvas.getContext('2d');
-  ctx.translate(canvas.width, 0);
-  ctx.rotate(Math.PI / 2);
-  ctx.drawImage(img, 0, 0);
-  return canvas.toDataURL('image/png');
+  return rotateImage(dataUrl, 90);
 }

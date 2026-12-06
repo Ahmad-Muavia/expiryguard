@@ -354,7 +354,11 @@ r = parseText('E- 22 07 27');
 check('E- recognized as EXP label', field(r, 'exp') === '2027-07-22', field(r, 'exp'));
 
 r = parseText('M- 25 09 26 B#1 13\nE- 22 07 27 08:47');
-check('two-line M-/E- with trailing noise', field(r, 'mfg') === '2026-09-25' && field(r, 'exp') === '2027-07-22',
+check('two-line M-/E- with trailing noise (space after dash)', field(r, 'mfg') === '2026-09-25' && field(r, 'exp') === '2027-07-22',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
+r = parseText('M-25 09 26 B#113\nE-22 07 27 08:47');
+check('two-line M-/E- no space after dash (real OCR)', field(r, 'mfg') === '2026-09-25' && field(r, 'exp') === '2027-07-22',
   [field(r, 'mfg'), field(r, 'exp')]);
 
 // Labels on the line BELOW the dates (column layout, values above labels)
@@ -370,6 +374,31 @@ check('single label below single date', field(r, 'exp') === '2027-11-01', field(
 r = parseText('05 2026 04 2028\nMFG EXP');
 check('space-separated MM YYYY with labels below (column order)',
   field(r, 'mfg') === '2026-05' && field(r, 'exp') === '2028-04',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
+// Vertical column: each date on its own line, labels several lines below
+console.log('Labels below dates (vertical column, skipping date-only lines)');
+r = parseText('ST3U\n05 2026\n04 2028\nLOT MFG EXP');
+check('vertical column: MFG from labels 2 lines below',
+  field(r, 'mfg') === '2026-05',
+  field(r, 'mfg'));
+check('vertical column: EXP from labels 1 line below',
+  field(r, 'exp') === '2028-04',
+  field(r, 'exp'));
+
+r = parseText('2028-05-20\n2029-01-15\nMFG EXP');
+check('two ISO dates on separate lines, labels below both',
+  field(r, 'mfg') === '2028-05-20' && field(r, 'exp') === '2029-01-15',
+  [field(r, 'mfg'), field(r, 'exp')]);
+
+// Space-separated MM YY with single-letter labels and trailing time
+console.log('MM YY with single-letter labels + trailing time');
+r = parseText('M 11 26 E 11 27 21 22');
+check('MFG from M 11 26 (MM YY)', field(r, 'mfg') === '2026-11', field(r, 'mfg'));
+check('EXP from E 11 27 (time 21 22 excluded)', field(r, 'exp') === '2027-11', field(r, 'exp'));
+
+r = parseText('M 11 26\nE 11 27 21 22');
+check('multiline: same result', field(r, 'mfg') === '2026-11' && field(r, 'exp') === '2027-11',
   [field(r, 'mfg'), field(r, 'exp')]);
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');

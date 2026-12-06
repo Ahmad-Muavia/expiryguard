@@ -4,10 +4,11 @@ import DateConfirmation from '../components/DateConfirmation.jsx';
 import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
+import { detectBarcodeFromDataUrl, lookupBarcode } from '../services/barcodeService.js';
 import { addProduct, buildScanRecord } from '../services/storageService.js';
 import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
 
-const STEPS = ['Show product', 'Reading', 'Check & save', 'Saved'];
+const STEPS = ['Show product', 'Name it', 'Reading', 'Check & save', 'Saved'];
 const PREFS_KEY = 'expiryguard.scanPrefs.v1';
 
 function loadPrefs() {
@@ -25,7 +26,7 @@ function loadPrefs() {
  */
 export default function Scan({ products = [], onSaved, navigate }) {
   const [prefs, setPrefs] = useState(loadPrefs);
-  const [stage, setStage] = useState('camera'); // camera | analyzing | review | saved
+  const [stage, setStage] = useState('camera'); // camera | name | analyzing | review | saved
   const [image, setImage] = useState(null);
   const [analysis, setAnalysis] = useState(null); // { ocr, parsed }
   const [progress, setProgress] = useState({ status: '', progress: 0 });
@@ -37,6 +38,9 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [adjusting, setAdjusting] = useState(false);
   const [uploadError, setUploadError] = useState('');
   const [runId, setRunId] = useState(0);
+  const [presetName, setPresetName] = useState('');
+  const [nameFilter, setNameFilter] = useState('');
+  const [barcodeProduct, setBarcodeProduct] = useState(null);
   const runRef = useRef(0);
   const sourceRef = useRef('camera'); // where the picture came from: camera | upload | manual
 
@@ -48,7 +52,17 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   }, [prefs]);
 
-  const analyze = async (img) => {
+  const goToNameStep = (img, meta) => {
+    setImage(img);
+    const bp = meta?.barcode?.product || meta?.barcodeProduct || null;
+    setBarcodeProduct(bp);
+    const autoName = bp?.name ? (bp.brand ? `${bp.name} · ${bp.brand}` : bp.name) : '';
+    setPresetName(autoName);
+    setNameFilter('');
+    setStage('name');
+  };
+
+  const analyze = async (img, nameOverride) => {
     const id = ++runRef.current;
     setImage(img);
     setAnalysis(null);
@@ -59,7 +73,10 @@ export default function Scan({ products = [], onSaved, navigate }) {
     try {
       const knownNames = products.map((p) => p.name);
       const result = await analyzeImage(img, { printType: prefs.printType, knownNames }, setProgress);
-      if (runRef.current !== id) return; // cancelled or superseded
+      if (runRef.current !== id) return;
+      if (nameOverride) {
+        result.parsed = { ...result.parsed, productNameGuess: nameOverride };
+      }
       setAnalysis(result);
       setRunId(id);
       setStage('review');
@@ -77,6 +94,8 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setAnalyzeError('');
     setSaveError('');
     setAdjusting(false);
+    setPresetName('');
+    setBarcodeProduct(null);
     setStage('camera');
   };
 
@@ -99,7 +118,11 @@ export default function Scan({ products = [], onSaved, navigate }) {
     try {
       const img = await loadImageFile(file);
       sourceRef.current = 'upload';
-      analyze(img);
+      // Try barcode detection on the uploaded image
+      let barcodeProduct = null;
+      const bc = await detectBarcodeFromDataUrl(img).catch(() => null);
+      if (bc) barcodeProduct = await lookupBarcode(bc.rawValue).catch(() => null);
+      goToNameStep(img, { barcodeProduct });
     } catch (err) {
       setUploadError(err.message);
     }
@@ -125,7 +148,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   };
 
-  const stepIndex = { camera: 0, analyzing: 1, review: 2, saved: 3 }[stage];
+  const stepIndex = { camera: 0, name: 1, analyzing: 2, review: 3, saved: 4 }[stage];
   const pct = Math.round((progress.progress || 0) * 100);
   const uploadButton = (label) => (
     <label className="btn btn-secondary">
@@ -148,9 +171,9 @@ export default function Scan({ products = [], onSaved, navigate }) {
       {stage === 'camera' && (
         <section className="card">
           <CameraScanner
-            onCapture={(img) => {
+            onCapture={(img, meta) => {
               sourceRef.current = 'camera';
-              analyze(img);
+              goToNameStep(img, meta);
             }}
             autoDetect={prefs.autoDetect}
             onAutoDetectChange={(v) => setPrefs((p) => ({ ...p, autoDetect: v }))}
@@ -176,6 +199,66 @@ export default function Scan({ products = [], onSaved, navigate }) {
               uses the trained model.
             </p>
           </details>
+        </section>
+      )}
+
+      {stage === 'name' && (
+        <section className="card name-step">
+          {image && <img src={image} alt="Captured product" className="captured-img" />}
+          {barcodeProduct && (
+            <div className="barcode-found">
+              {barcodeProduct.imageUrl && <img src={barcodeProduct.imageUrl} alt="" className="barcode-thumb" />}
+              <div className="barcode-found-info">
+                <span className="barcode-badge">Barcode matched</span>
+                <strong>{barcodeProduct.name}</strong>
+                {barcodeProduct.brand && <span className="muted">{barcodeProduct.brand}</span>}
+                {barcodeProduct.quantity && <span className="muted">{barcodeProduct.quantity}</span>}
+              </div>
+            </div>
+          )}
+          <h3>{barcodeProduct?.name ? 'Confirm product name' : 'What product is this?'}</h3>
+          <input
+            type="text"
+            className="name-input"
+            value={presetName}
+            placeholder="Type product name…"
+            autoFocus
+            maxLength={120}
+            onChange={(e) => { setPresetName(e.target.value); setNameFilter(e.target.value); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && presetName.trim()) analyze(image, presetName.trim()); }}
+          />
+          {products.length > 0 && (
+            <div className="saved-names">
+              <span className="muted small">Recent products:</span>
+              <div className="name-chips">
+                {products
+                  .filter((p, i, arr) => arr.findIndex((q) => q.name === p.name) === i)
+                  .filter((p) => !nameFilter || p.name.toLowerCase().includes(nameFilter.toLowerCase()))
+                  .slice(0, 8)
+                  .map((p) => (
+                    <button
+                      key={p.id || p.name}
+                      type="button"
+                      className={`chip ${presetName === p.name ? 'chip-active' : ''}`}
+                      onClick={() => setPresetName(p.name)}
+                    >
+                      {p.name}
+                    </button>
+                  ))}
+              </div>
+            </div>
+          )}
+          <div className="actions left">
+            <button className="btn btn-primary" disabled={!presetName.trim()} onClick={() => analyze(image, presetName.trim())}>
+              Continue → Read dates
+            </button>
+            <button className="btn btn-link btn-sm" onClick={() => analyze(image)}>
+              Skip — let OCR try
+            </button>
+          </div>
+          <div className="actions left" style={{ marginTop: '0.5rem' }}>
+            <button className="btn btn-secondary btn-sm" onClick={backToCamera}>← Back</button>
+          </div>
         </section>
       )}
 
@@ -213,7 +296,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
             {adjusting ? (
               <ImageCropper
                 image={image}
-                onApply={(cropped) => analyze(cropped)}
+                onApply={(cropped) => analyze(cropped, presetName || undefined)}
                 onCancel={() => setAdjusting(false)}
                 applyLabel="Read this part again"
                 hint="If something was missed, drag a rectangle around the date code or product name and read it again."
@@ -224,7 +307,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
                 <div className="actions left">
                   <button className="btn btn-secondary btn-sm" onClick={backToCamera}>↺ Scan again</button>
                   {image && <button className="btn btn-secondary btn-sm" onClick={() => setAdjusting(true)}>✂ Crop & read again</button>}
-                  {image && <button className="btn btn-secondary btn-sm" onClick={async () => analyze(await rotate90(image))}>⟳ Rotate & read again</button>}
+                  {image && <button className="btn btn-secondary btn-sm" onClick={async () => analyze(await rotate90(image), presetName || undefined)}>⟳ Rotate & read again</button>}
                 </div>
               </>
             )}

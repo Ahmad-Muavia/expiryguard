@@ -3,6 +3,7 @@ import { startCamera, stopStream, listCameras, captureSharpestFrame, grabFrame }
 import { grayFromImageData, warmUpModel } from '../services/dateCodeService.js';
 import { scanFrame } from '../services/scanPipeline.js';
 import { createLiveDetector } from '../services/liveDetector.js';
+import { detectBarcode, lookupBarcode, barcodeSupported } from '../services/barcodeService.js';
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,9 +28,13 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
   const [capturing, setCapturing] = useState(false);
   const [live, setLive] = useState({ state: 'loading', message: 'Loading the date-code model…' });
   const [overlay, setOverlay] = useState(null); // { w, h, boxes: [{ x0, y0, x1, y1, date }] }
+  const [barcodeInfo, setBarcodeInfo] = useState(null); // { rawValue, product: { name, brand, ... } | null }
+  const barcodeRef = useRef(null); // persists found barcode across frames
+  const [hasBarcodeApi, setHasBarcodeApi] = useState(true);
 
   useEffect(() => {
-    warmUpModel().catch(() => {}); // load the model while the camera starts
+    warmUpModel().catch(() => {});
+    barcodeSupported().then((ok) => setHasBarcodeApi(ok));
   }, []);
 
   useEffect(() => {
@@ -92,6 +97,8 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
       return undefined;
     }
     let stop = false;
+    barcodeRef.current = null;
+    setBarcodeInfo(null);
     const detector = createLiveDetector();
     (async () => {
       try {
@@ -115,28 +122,55 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
           continue;
         }
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const frame = grayFromImageData(ctx.getImageData(0, 0, canvas.width, canvas.height));
-        let res;
-        try {
-          res = await scanFrame(frame);
-        } catch (err) {
-          console.error('Live scan failed', err);
-          setLive({ state: 'error', message: `Live scan failed: ${err.message}. You can still use “Capture now”.` });
+        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+        const frame = grayFromImageData(imgData);
+
+        // Run barcode detection and date detection in parallel
+        const [barcodeResult, res] = await Promise.all([
+          !barcodeRef.current ? detectBarcode(canvas).catch((e) => { console.warn('barcode err', e); return null; }) : Promise.resolve(null),
+          scanFrame(frame).catch((err) => {
+            console.error('Live scan failed', err);
+            return null;
+          }),
+        ]);
+        if (stop) break;
+
+        // Handle barcode detection
+        if (barcodeResult && !barcodeRef.current) {
+          barcodeRef.current = barcodeResult;
+          setBarcodeInfo({ rawValue: barcodeResult.rawValue, product: null, looking: true });
+          lookupBarcode(barcodeResult.rawValue).then((product) => {
+            if (!stop) {
+              barcodeRef.current = { ...barcodeResult, product };
+              setBarcodeInfo({ rawValue: barcodeResult.rawValue, product, looking: false });
+            }
+          });
+        }
+
+        if (!res) {
+          setLive({ state: 'error', message: 'Live scan failed. You can still use “Capture now”.' });
           await pause(1500);
           continue;
         }
-        if (stop) break;
+
         const squash = (s) => (s || '').replace(/\s+/g, '');
         const dateLines = new Set(res.parsed.candidates.map((c) => squash(c.lineText)));
-        setOverlay({
-          w: canvas.width,
-          h: canvas.height,
-          boxes: res.result.lines.map((l) => ({ ...l.bbox, date: dateLines.has(squash(l.text)) })),
-        });
+        const boxes = res.result.lines.map((l) => ({ ...l.bbox, date: dateLines.has(squash(l.text)) }));
+        // Add barcode bounding box to overlay
+        if (barcodeResult?.boundingBox) {
+          const bb = barcodeResult.boundingBox;
+          boxes.push({ x0: bb.x, y0: bb.y, x1: bb.x + bb.width, y1: bb.y + bb.height, barcode: true });
+        }
+        setOverlay({ w: canvas.width, h: canvas.height, boxes });
+
         const verdict = detector.push(res.parsed);
         setLive(verdict);
         if (verdict.state === 'ready') {
-          finish(canvas.toDataURL('image/jpeg', 0.95), { source: 'auto', live: res });
+          finish(canvas.toDataURL('image/jpeg', 0.95), {
+            source: 'auto',
+            live: res,
+            barcode: barcodeRef.current || null,
+          });
           break;
         }
         await pause(60);
@@ -151,7 +185,18 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
     setCapturing(true);
     setError('');
     try {
-      finish(await captureSharpestFrame(videoRef.current, null), { source: 'manual' });
+      const dataUrl = await captureSharpestFrame(videoRef.current, null);
+      // If auto-detect didn't find a barcode, try on the captured frame
+      let bc = barcodeRef.current || null;
+      if (!bc) {
+        const { detectBarcodeFromDataUrl: detect } = await import('../services/barcodeService.js');
+        bc = await detect(dataUrl).catch(() => null);
+        if (bc) {
+          const { lookupBarcode: lookup } = await import('../services/barcodeService.js');
+          bc = { ...bc, product: await lookup(bc.rawValue).catch(() => null) };
+        }
+      }
+      finish(dataUrl, { source: 'manual', barcode: bc });
     } catch (err) {
       setError(err.message);
       setCapturing(false);
@@ -173,7 +218,7 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
           {overlay && (
             <svg className="camera-overlay" viewBox={`0 0 ${overlay.w} ${overlay.h}`} preserveAspectRatio="none" aria-hidden="true">
               {overlay.boxes.map((b, i) => (
-                <rect key={i} x={b.x0} y={b.y0} width={b.x1 - b.x0} height={b.y1 - b.y0} className={b.date ? 'box-date' : 'box-text'} />
+                <rect key={i} x={b.x0} y={b.y0} width={b.x1 - b.x0} height={b.y1 - b.y0} className={b.barcode ? 'box-barcode' : b.date ? 'box-date' : 'box-text'} />
               ))}
             </svg>
           )}
@@ -203,6 +248,16 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
 
       {state === 'live' && error && <div className="notice notice-error">{error}</div>}
 
+      {barcodeInfo && (
+        <div className="barcode-status">
+          <span className="barcode-badge">Barcode</span>
+          <span className="barcode-value">{barcodeInfo.rawValue}</span>
+          {barcodeInfo.looking && <span className="muted">Looking up product…</span>}
+          {barcodeInfo.product?.name && <span className="barcode-name">{barcodeInfo.product.name}{barcodeInfo.product.brand ? ` · ${barcodeInfo.product.brand}` : ''}</span>}
+          {barcodeInfo.product === null && !barcodeInfo.looking && <span className="muted">Product not found in database</span>}
+        </div>
+      )}
+
       <div className="camera-controls">
         {cameras.length > 1 && (
           <label className="inline-field">
@@ -225,8 +280,9 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
         </button>
       </div>
       <p className="hint center">
-        Hold the whole product in view, with the side that has the date code facing the camera; the product name and the date are
-        read from the same picture. Turn the product slowly until the date is outlined in green. Use even light without glare.
+        {hasBarcodeApi
+          ? 'Show the barcode to identify the product, then flip to show the date code. Both are detected automatically. Turn the product slowly until outlined in green.'
+          : 'Hold the whole product in view, with the side that has the date code facing the camera. Turn the product slowly until the date is outlined in green. Use even light without glare.'}
       </p>
     </div>
   );
