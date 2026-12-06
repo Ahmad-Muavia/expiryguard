@@ -121,6 +121,19 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
           await pause(200);
           continue;
         }
+        // Downscale for faster live inference (720px long side is enough for the model)
+        const maxLive = 720;
+        const longSide = Math.max(canvas.width, canvas.height);
+        if (longSide > maxLive) {
+          const scale = maxLive / longSide;
+          const sw = Math.round(canvas.width * scale);
+          const sh = Math.round(canvas.height * scale);
+          const small = document.createElement('canvas');
+          small.width = sw;
+          small.height = sh;
+          small.getContext('2d').drawImage(canvas, 0, 0, sw, sh);
+          canvas = small;
+        }
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
         const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
         const frame = grayFromImageData(imgData);

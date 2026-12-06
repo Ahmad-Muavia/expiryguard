@@ -401,5 +401,19 @@ r = parseText('M 11 26\nE 11 27 21 22');
 check('multiline: same result', field(r, 'mfg') === '2026-11' && field(r, 'exp') === '2027-11',
   [field(r, 'mfg'), field(r, 'exp')]);
 
+// Multi-label header with row-based values (MFD / BB / Net Weight)
+console.log('Multi-label header with row-based values');
+r = parseText('MFD / BB / Net Weight\n06 11 26 2\n05 05 27 04:47\n41 G RS 50');
+check('row-based MFD detected', field(r, 'mfg') === '2026-11-06', field(r, 'mfg'));
+check('row-based BB detected', field(r, 'bb') === '2027-05-05', field(r, 'bb'));
+
+r = parseText('MFG / EXP\n01 06 26\n15 12 27');
+check('MFG/EXP row header: mfg', field(r, 'mfg') === '2026-06-01', field(r, 'mfg'));
+check('MFG/EXP row header: exp', field(r, 'exp') === '2027-12-15', field(r, 'exp'));
+
+r = parseText('MFD BB\n2026-01-15\n2027-06-30');
+check('MFD BB header with ISO dates', field(r, 'mfg') === '2026-01-15' && field(r, 'bb') === '2027-06-30',
+  [field(r, 'mfg'), field(r, 'bb')]);
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
 process.exit(failures ? 1 : 0);

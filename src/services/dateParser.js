@@ -625,35 +625,57 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         }
       }
 
-      // (c) label on the line above (column layouts like "MFG   EXP" / "01/25  01/27")
+      // (c) label on the line above (or further above, skipping date-only lines)
+      //     Handles both column layouts ("MFG EXP" / "01/25 01/27") and row layouts
+      //     ("MFD / BB / Net Weight" header with one date per row below).
       if (!label && li > 0) {
-        const prev = perLine[li - 1];
-        const prevLine = lines[li - 1];
-        // only labels that do not already have a date after them on their own line
-        const free = prev.labels.filter((l) => !prev.dates.some((pd) => pd.start >= l.end));
-        if (free.length) {
-          const dBox = unionBox(wordsInRange(line, d.start, d.end));
-          const withBoxes = free.map((l) => ({ ...l, box: unionBox(wordsInRange(prevLine, l.start, l.end)) }));
-          const pairable = dates.filter((o) => !o.requiresLabel);
-          if (pairable.length === free.length && pairable.length > 1 && pairable.includes(d)) {
-            // as many dates as labels above: they pair up left to right
-            label = free[pairable.indexOf(d)];
-            labelSource = 'line above (column order)';
-          } else if (dBox && withBoxes.every((l) => l.box)) {
-            // pick the label whose horizontal centre is closest to the date's centre
-            label = withBoxes.sort(
-              (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
-            )[0];
-            labelSource = 'line above (aligned by position)';
-          } else {
-            // no boxes: map k-th date on this line to k-th label above
-            const k = dates.indexOf(d);
-            if (free[k]) {
-              label = free[k];
-              labelSource = 'line above';
-            } else if (free.length === 1 && dates.length === 1) {
-              label = free[0];
-              labelSource = 'line above';
+        let headerIdx = -1;
+        for (let above = li - 1; above >= Math.max(0, li - 4); above--) {
+          const hasFreeLbl = perLine[above].labels.some((l) => !perLine[above].dates.some((pd) => pd.start >= l.end));
+          if (hasFreeLbl) { headerIdx = above; break; }
+          if (!perLine[above].dates.length) break;
+        }
+        if (headerIdx >= 0) {
+          const prev = perLine[headerIdx];
+          const prevLine = lines[headerIdx];
+          const free = prev.labels.filter((l) => !prev.dates.some((pd) => pd.start >= l.end));
+          if (free.length) {
+            const dBox = unionBox(wordsInRange(line, d.start, d.end));
+            const withBoxes = free.map((l) => ({ ...l, box: unionBox(wordsInRange(prevLine, l.start, l.end)) }));
+            const pairable = dates.filter((o) => !o.requiresLabel);
+            if (headerIdx === li - 1 && pairable.length === free.length && pairable.length > 1 && pairable.includes(d)) {
+              label = free[pairable.indexOf(d)];
+              labelSource = 'line above (column order)';
+            } else if (free.length >= 2) {
+              // Row layout: header has N labels, N date rows below (one date per row)
+              const dateRows = [];
+              for (let r = headerIdx + 1; r < lines.length && dateRows.length < free.length; r++) {
+                if (perLine[r].dates.length >= 1) dateRows.push({ li: r, date: perLine[r].dates[0] });
+                else break;
+              }
+              if (dateRows.length >= 2 && dateRows.length <= free.length) {
+                const rowIdx = dateRows.findIndex((dr) => dr.li === li && dr.date === d);
+                if (rowIdx >= 0 && free[rowIdx]) {
+                  label = free[rowIdx];
+                  labelSource = 'line above (row order)';
+                }
+              }
+            }
+            if (!label && dBox && withBoxes.every((l) => l.box)) {
+              label = withBoxes.sort(
+                (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
+              )[0];
+              labelSource = 'line above (aligned by position)';
+            }
+            if (!label) {
+              const k = dates.indexOf(d);
+              if (free[k]) {
+                label = free[k];
+                labelSource = 'line above';
+              } else if (free.length === 1 && dates.length === 1) {
+                label = free[0];
+                labelSource = 'line above';
+              }
             }
           }
         }
@@ -707,7 +729,7 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
       const wholeLine = !!d.wholeLineOk && line.norm.trim() === d.raw;
       if (d.requiresLabel && !label && !wholeLine) return;
       if (d.sameLineLabel && labelSource !== 'same line') {
-        const columnLayout = labelSource && (labelSource.includes('column order') || labelSource.includes('aligned'));
+        const columnLayout = labelSource && (labelSource.includes('column order') || labelSource.includes('row order') || labelSource.includes('aligned'));
         if (columnLayout) { /* column association is reliable enough */ }
         else if (!wholeLine) return;
         else { label = null; labelSource = null; }
