@@ -73,15 +73,38 @@ export async function detectBarcodeFromDataUrl(dataUrl) {
   });
 }
 
-/**
- * Look up a barcode in the Open Food Facts database.
- * Returns product info or null.
- */
-export async function lookupBarcode(barcode) {
+// ---------------------------------------------------------------------------
+// Local barcode memory (localStorage)
+// ---------------------------------------------------------------------------
+const BARCODE_MEMORY_KEY = 'expiryguard.barcodeMemory';
+
+function loadMemory() {
+  try { return JSON.parse(localStorage.getItem(BARCODE_MEMORY_KEY) || '{}'); } catch { return {}; }
+}
+
+function lookupLocal(barcode) {
+  const mem = loadMemory();
+  const entry = mem[barcode];
+  if (!entry?.name) return null;
+  return { ...entry, barcode, source: 'Saved from last scan' };
+}
+
+export function saveBarcode(barcode, name, brand) {
+  if (!barcode || !name) return;
+  const mem = loadMemory();
+  mem[barcode] = { name, brand: brand || '', savedAt: new Date().toISOString() };
+  try { localStorage.setItem(BARCODE_MEMORY_KEY, JSON.stringify(mem)); } catch { /* full */ }
+}
+
+// ---------------------------------------------------------------------------
+// API lookups
+// ---------------------------------------------------------------------------
+
+async function lookupOpenFoodFacts(barcode) {
   try {
     const res = await fetch(
       `https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json`,
-      { signal: AbortSignal.timeout(6000) }
+      { signal: AbortSignal.timeout(5000) }
     );
     if (!res.ok) return null;
     const data = await res.json();
@@ -95,7 +118,43 @@ export async function lookupBarcode(barcode) {
       barcode,
       source: 'Open Food Facts',
     };
-  } catch {
-    return null;
-  }
+  } catch { return null; }
+}
+
+async function lookupUpcItemDb(barcode) {
+  try {
+    const res = await fetch(
+      `https://api.upcitemdb.com/prod/trial/lookup?upc=${encodeURIComponent(barcode)}`,
+      { signal: AbortSignal.timeout(5000) }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (data.code !== 'OK' || !data.items?.length) return null;
+    const item = data.items[0];
+    return {
+      name: item.title || '',
+      brand: item.brand || '',
+      quantity: '',
+      imageUrl: item.images?.[0] || '',
+      barcode,
+      source: 'UPCitemdb',
+    };
+  } catch { return null; }
+}
+
+/**
+ * Look up a barcode: local memory first, then Open Food Facts, then UPCitemdb.
+ * Returns product info or null.
+ */
+export async function lookupBarcode(barcode) {
+  const local = lookupLocal(barcode);
+  if (local) return local;
+
+  const off = await lookupOpenFoodFacts(barcode);
+  if (off?.name) return off;
+
+  const upc = await lookupUpcItemDb(barcode);
+  if (upc?.name) return upc;
+
+  return null;
 }

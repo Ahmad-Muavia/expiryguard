@@ -4,7 +4,7 @@ import DateConfirmation from '../components/DateConfirmation.jsx';
 import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
-import { detectBarcode, detectBarcodeFromDataUrl, lookupBarcode } from '../services/barcodeService.js';
+import { detectBarcode, detectBarcodeFromDataUrl, lookupBarcode, saveBarcode } from '../services/barcodeService.js';
 import { startCamera, stopStream, grabFrame } from '../services/cameraService.js';
 import { addProduct, buildScanRecord } from '../services/storageService.js';
 import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
@@ -45,6 +45,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [barcodeManual, setBarcodeManual] = useState('');
   const [barcodeLooking, setBarcodeLooking] = useState(false);
   const [scanningBarcode, setScanningBarcode] = useState(false);
+  const barcodeValueRef = useRef(null);
   const barcodeCamRef = useRef(null);
   const barcodeCamStream = useRef(null);
   const runRef = useRef(0);
@@ -62,6 +63,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setImage(img);
     const bp = meta?.barcode?.product || meta?.barcodeProduct || null;
     setBarcodeProduct(bp);
+    barcodeValueRef.current = meta?.barcode?.rawValue || bp?.barcode || null;
     const autoName = bp?.name ? (bp.brand ? `${bp.name} · ${bp.brand}` : bp.name) : '';
     setPresetName(autoName);
     setNameFilter('');
@@ -99,12 +101,12 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setBarcodeLooking(true);
     try {
       const product = await lookupBarcode(code);
+      barcodeValueRef.current = code;
       if (product?.name) {
         setBarcodeProduct(product);
         setPresetName(product.brand ? `${product.name} · ${product.brand}` : product.name);
       } else {
         setBarcodeProduct(null);
-        alert(`No product found for barcode "${code}" in Open Food Facts.`);
       }
     } catch {
       alert('Barcode lookup failed. Check your internet connection.');
@@ -145,6 +147,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
               if (barcodeCamRef.current) barcodeCamRef.current.srcObject = null;
               setScanningBarcode(false);
               setBarcodeLooking(true);
+              barcodeValueRef.current = result.rawValue;
               const product = await lookupBarcode(result.rawValue).catch(() => null);
               setBarcodeLooking(false);
               if (product?.name) {
@@ -153,7 +156,6 @@ export default function Scan({ products = [], onSaved, navigate }) {
               } else {
                 setBarcodeProduct(null);
                 setBarcodeManual(result.rawValue);
-                alert(`Barcode ${result.rawValue} detected but no product found in Open Food Facts. The number has been filled in.`);
               }
               return;
             }
@@ -182,6 +184,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setPresetName('');
     setBarcodeProduct(null);
     setBarcodeManual('');
+    barcodeValueRef.current = null;
     setStage('camera');
   };
 
@@ -219,11 +222,14 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setSaveError('');
     try {
       const source = sourceRef.current;
-      // photo and scan history go to the cloud database only (ignored in browser storage)
       const record = await addProduct(values, {
         photo: image,
         scan: buildScanRecord(analysis, values, source),
       });
+      // Save barcode→name so next scan of this product auto-fills
+      if (barcodeValueRef.current && values.name) {
+        saveBarcode(barcodeValueRef.current, values.name, barcodeProduct?.brand || '');
+      }
       setSaved(record);
       onSaved();
       setStage('saved');
