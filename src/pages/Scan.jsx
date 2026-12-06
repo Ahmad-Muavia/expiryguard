@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import CameraScanner from '../components/CameraScanner.jsx';
 import DateConfirmation from '../components/DateConfirmation.jsx';
 import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
-import { detectBarcodeFromDataUrl, lookupBarcode } from '../services/barcodeService.js';
+import { detectBarcode, detectBarcodeFromDataUrl, lookupBarcode } from '../services/barcodeService.js';
+import { startCamera, stopStream, grabFrame } from '../services/cameraService.js';
 import { addProduct, buildScanRecord } from '../services/storageService.js';
 import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
 
@@ -43,6 +44,9 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [barcodeProduct, setBarcodeProduct] = useState(null);
   const [barcodeManual, setBarcodeManual] = useState('');
   const [barcodeLooking, setBarcodeLooking] = useState(false);
+  const [scanningBarcode, setScanningBarcode] = useState(false);
+  const barcodeCamRef = useRef(null);
+  const barcodeCamStream = useRef(null);
   const runRef = useRef(0);
   const sourceRef = useRef('camera'); // where the picture came from: camera | upload | manual
 
@@ -109,8 +113,67 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   };
 
+  const stopBarcodeCamera = useCallback(() => {
+    setScanningBarcode(false);
+    stopStream(barcodeCamStream.current);
+    barcodeCamStream.current = null;
+    if (barcodeCamRef.current) barcodeCamRef.current.srcObject = null;
+  }, []);
+
+  const startBarcodeCamera = useCallback(async () => {
+    setScanningBarcode(true);
+    try {
+      const stream = await startCamera();
+      barcodeCamStream.current = stream;
+      const video = barcodeCamRef.current;
+      if (video) {
+        video.srcObject = stream;
+        await video.play().catch(() => {});
+      }
+      let stopped = false;
+      const scan = async () => {
+        while (!stopped) {
+          const v = barcodeCamRef.current;
+          if (!v || !v.videoWidth) { await new Promise(r => setTimeout(r, 200)); continue; }
+          try {
+            const canvas = grabFrame(v);
+            const result = await detectBarcode(canvas);
+            if (result && !stopped) {
+              stopped = true;
+              stopStream(barcodeCamStream.current);
+              barcodeCamStream.current = null;
+              if (barcodeCamRef.current) barcodeCamRef.current.srcObject = null;
+              setScanningBarcode(false);
+              setBarcodeLooking(true);
+              const product = await lookupBarcode(result.rawValue).catch(() => null);
+              setBarcodeLooking(false);
+              if (product?.name) {
+                setBarcodeProduct(product);
+                setPresetName(product.brand ? `${product.name} · ${product.brand}` : product.name);
+              } else {
+                setBarcodeProduct(null);
+                setBarcodeManual(result.rawValue);
+                alert(`Barcode ${result.rawValue} detected but no product found in Open Food Facts. The number has been filled in.`);
+              }
+              return;
+            }
+          } catch { /* ignore frame errors */ }
+          await new Promise(r => setTimeout(r, 150));
+        }
+      };
+      scan();
+      // Auto-stop cleanup
+      const cleanup = () => { stopped = true; };
+      barcodeCamStream.current._stopScan = cleanup;
+    } catch (err) {
+      setScanningBarcode(false);
+      alert('Could not start camera: ' + err.message);
+    }
+  }, []);
+
   const backToCamera = () => {
     runRef.current++;
+    stopBarcodeCamera();
     setImage(null);
     setAnalysis(null);
     setAnalyzeError('');
@@ -240,8 +303,19 @@ export default function Scan({ products = [], onSaved, navigate }) {
             </div>
           )}
           {!barcodeProduct && (
-            <div className="barcode-manual">
-              <label className="muted small">Have a barcode? Enter the number to look up the product:</label>
+            <div className="barcode-scan-section">
+              {scanningBarcode ? (
+                <div className="barcode-cam-wrap">
+                  <video ref={barcodeCamRef} playsInline muted className="barcode-cam-video" />
+                  <div className="barcode-cam-hint">Point camera at the barcode…</div>
+                  <button className="btn btn-secondary btn-sm" onClick={stopBarcodeCamera}>Cancel</button>
+                </div>
+              ) : (
+                <button className="btn btn-primary barcode-scan-btn" onClick={startBarcodeCamera} disabled={barcodeLooking}>
+                  {barcodeLooking ? 'Looking up product…' : '📷 Scan Barcode'}
+                </button>
+              )}
+              <div className="barcode-or"><span className="muted small">or enter barcode number:</span></div>
               <div className="barcode-manual-row">
                 <input
                   type="text"

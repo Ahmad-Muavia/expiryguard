@@ -320,9 +320,15 @@ input:focus, select:focus { outline: 2px solid #86efac; border-color: var(--gree
 .barcode-found { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem; background: var(--blue-light); border-radius: var(--radius); margin-bottom: 0.75rem; }
 .barcode-found-info { display: flex; flex-direction: column; gap: 0.15rem; font-size: 0.9rem; }
 .barcode-thumb { width: 48px; height: 48px; object-fit: contain; border-radius: 6px; background: #fff; flex: none; }
-.barcode-manual { margin-bottom: 0.75rem; }
-.barcode-manual-row { display: flex; gap: 0.5rem; margin-top: 0.35rem; }
+.barcode-scan-section { margin-bottom: 0.75rem; }
+.barcode-scan-btn { width: 100%; font-size: 1.05rem; }
+.barcode-or { text-align: center; margin: 0.5rem 0; }
+.barcode-manual-row { display: flex; gap: 0.5rem; }
 .barcode-input { flex: 1; font-family: monospace; font-size: 0.95rem; padding: 0.4rem 0.6rem; border: 1px solid var(--border); border-radius: var(--radius); }
+.barcode-cam-wrap { position: relative; border-radius: var(--radius); overflow: hidden; margin-bottom: 0.5rem; background: #000; }
+.barcode-cam-video { width: 100%; display: block; max-height: 220px; object-fit: cover; }
+.barcode-cam-hint { position: absolute; bottom: 40px; left: 0; right: 0; text-align: center; color: #fff; font-size: 0.9rem; text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
+.barcode-cam-wrap .btn { position: absolute; bottom: 8px; right: 8px; }
 
 /* Account (cloud database) */
 .account { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }
