@@ -41,6 +41,8 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [presetName, setPresetName] = useState('');
   const [nameFilter, setNameFilter] = useState('');
   const [barcodeProduct, setBarcodeProduct] = useState(null);
+  const [barcodeManual, setBarcodeManual] = useState('');
+  const [barcodeLooking, setBarcodeLooking] = useState(false);
   const runRef = useRef(0);
   const sourceRef = useRef('camera'); // where the picture came from: camera | upload | manual
 
@@ -87,6 +89,26 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   };
 
+  const lookupManualBarcode = async () => {
+    const code = barcodeManual.trim();
+    if (!code) return;
+    setBarcodeLooking(true);
+    try {
+      const product = await lookupBarcode(code);
+      if (product?.name) {
+        setBarcodeProduct(product);
+        setPresetName(product.brand ? `${product.name} · ${product.brand}` : product.name);
+      } else {
+        setBarcodeProduct(null);
+        alert(`No product found for barcode "${code}" in Open Food Facts.`);
+      }
+    } catch {
+      alert('Barcode lookup failed. Check your internet connection.');
+    } finally {
+      setBarcodeLooking(false);
+    }
+  };
+
   const backToCamera = () => {
     runRef.current++;
     setImage(null);
@@ -96,6 +118,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setAdjusting(false);
     setPresetName('');
     setBarcodeProduct(null);
+    setBarcodeManual('');
     setStage('camera');
   };
 
@@ -213,6 +236,25 @@ export default function Scan({ products = [], onSaved, navigate }) {
                 <strong>{barcodeProduct.name}</strong>
                 {barcodeProduct.brand && <span className="muted">{barcodeProduct.brand}</span>}
                 {barcodeProduct.quantity && <span className="muted">{barcodeProduct.quantity}</span>}
+              </div>
+            </div>
+          )}
+          {!barcodeProduct && (
+            <div className="barcode-manual">
+              <label className="muted small">Have a barcode? Enter the number to look up the product:</label>
+              <div className="barcode-manual-row">
+                <input
+                  type="text"
+                  className="barcode-input"
+                  value={barcodeManual}
+                  placeholder="e.g. 8961002803001"
+                  onChange={(e) => setBarcodeManual(e.target.value.replace(/[^0-9]/g, ''))}
+                  onKeyDown={(e) => { if (e.key === 'Enter') lookupManualBarcode(); }}
+                  maxLength={20}
+                />
+                <button className="btn btn-secondary btn-sm" onClick={lookupManualBarcode} disabled={!barcodeManual.trim() || barcodeLooking}>
+                  {barcodeLooking ? 'Looking…' : 'Look up'}
+                </button>
               </div>
             </div>
           )}

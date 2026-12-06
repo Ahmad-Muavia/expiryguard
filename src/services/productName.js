@@ -15,7 +15,10 @@ const BOILERPLATE = new RegExp(
   [
     'ingredient', 'net\\s*(wt|weight|vol|content)', '\\bweight\\b', '\\bwt\\b', '\\brs\\b', 'price', 'retail', '\\bmrp\\b',
     '\\bstore\\b', '\\bkeep\\b', 'manufactur', 'marketed', 'distribut', '\\bpacked\\b', '\\bbatch\\b', '\\blot\\b', 'made in',
-    'pakistan', 'lahore', 'karachi', 'islamabad', 'address', 'customer', '\\bcare\\b', 'www', 'http', '\\.com', '\\bhalal\\b',
+    'pakistan', 'lahore', 'karachi', 'islamabad', 'faisalabad', 'rawalpindi', 'peshawar', 'multan', 'hyderabad',
+    'korangi', 'industrial\\s*area', '\\bsector\\b', '\\bplot\\b', '\\bphase\\b', '\\bblock\\b',
+    'address', 'customer', '\\bcare\\b', 'www', 'http', '\\.com', '\\bhalal\\b',
+    'private\\s*limited', '\\bpvt\\b', '\\bltd\\b', '\\binc\\b', '\\bcorp\\b',
     'vitamin', 'contain', 'nutrition', 'energy', 'kcal', 'protein', '\\bfat\\b', 'serving', 'licen[cs]e', '\\breg\\b',
     '\\bdrap\\b', 'psqca', '\\bpfa\\b', 'expiry', '\\bexp\\b', '\\bmfg\\b', '\\bmfd\\b', 'best before', 'use by',
     'sunlight', 'cool and dry', 'directions', 'warning', 'allergen', 'preservative', 'permitted', 'flavour', 'emulsifier',
