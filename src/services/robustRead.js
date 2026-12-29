@@ -5,6 +5,8 @@
  * - Photo / capture: read straight first; if no expiry date was found, the picture is turned
  *   by +-10, +-20, +-30 degrees and read again, stopping at the first angle that finds one.
  *   The best reading is kept (labelled dates count most).
+ * - A photo lying sideways or upside down (codes on lids, labels photographed the wrong way round)
+ *   is recognised by findUpright() and turned first. Not used live: too slow.
  * - Live camera: each frame tries one angle (cost: nothing extra per frame); an angle that
  *   finds dates is kept for the following frames, so the confirmation reads agree.
  *
@@ -13,11 +15,11 @@
 import { resizeGray, rotateGray, mapResultBoxes } from '../ml/imageTransforms.js';
 import { parseOcrLines } from './dateParser.js';
 import { score } from './combineResults.js';
+import { zoomBoxes } from './zoomRead.js';
 
 export const RETRY_ANGLES = [-10, 10, -20, 20, -30, 30];
-// Photos are also tried sideways and upside down (codes printed on lids, labels photographed
-// the wrong way round), only after the small tilts found nothing. Not used live: too slow.
-export const PHOTO_RETRY_ANGLES = [...RETRY_ANGLES, 90, -90, 180];
+// Live, every third frame is straight: most products are held straight, but a frame may be blurred.
+export const LIVE_ANGLES = [0, -10, 10, 0, -20, 20, 0, -30, 30];
 const SMALL_SIDE = 1000; // pictures smaller than this are enlarged
 const TARGET_SIDE = 1280;
 
@@ -46,6 +48,30 @@ export async function readAtAngle(read, frame, angle) {
   return { ...mapResultBoxes(r, back, frame.w, frame.h), angle };
 }
 
+const CLEAR = 80; // confidence: in the wrong position the model reads only nonsense, and doubts it
+
+/** Does something clearly read look like a date, or like a label printed beside one? */
+export function isUpright(reading, { w, h }) {
+  return zoomBoxes(reading.lines.filter((l) => l.confidence >= CLEAR), w, h).length > 0;
+}
+
+/**
+ * Which way up is the text of a photo that is not readable as it is? It is read turned by quarter
+ * turns until it is.
+ * @param straight  the straight reading
+ * @returns {Promise<{ angle, frame, reading } | null>} the turned photo, and what was read in it
+ */
+export async function findUpright(read, frame, straight, onAngle) {
+  // letters read with some confidence stand upright or on their head
+  for (const angle of straight.confidence >= 75 ? [180, 90, -90] : [90, -90, 180]) {
+    onAngle?.(angle);
+    const turned = rotateGray(frame.gray, frame.w, frame.h, angle);
+    const reading = await readAtAngle(read, turned, 0);
+    if (isUpright(reading, turned)) return { angle, frame: turned, reading };
+  }
+  return null;
+}
+
 const hasExpiry = (r) => {
   const p = parseOcrLines(r.lines, { overallConfidence: r.confidence });
   return !!(p.fields.exp || p.fields.bb);
@@ -59,7 +85,7 @@ const hasExpiry = (r) => {
  * @param first     a straight reading made before (it is not repeated)
  * @param onAngle   called with the angle before each retry (for progress messages)
  */
-export async function readRobust(read, frame, { angles = PHOTO_RETRY_ANGLES, onAngle, maxMs = Infinity, first = null } = {}) {
+export async function readRobust(read, frame, { angles = RETRY_ANGLES, onAngle, maxMs = Infinity, first = null } = {}) {
   const started = Date.now();
   let best = first || (await readAtAngle(read, frame, 0));
   if (hasExpiry(best)) return best;
@@ -82,7 +108,7 @@ export async function readRobust(read, frame, { angles = PHOTO_RETRY_ANGLES, onA
  * Live camera: one angle per frame. Returns { next(foundDates) -> angle } state.
  * After a frame with dates, the same angle is kept; after a miss, the next angle is tried.
  */
-export function createAngleCycle(angles = [0, ...RETRY_ANGLES]) {
+export function createAngleCycle(angles = LIVE_ANGLES) {
   let i = 0;
   let misses = 0;
   let worked = false;

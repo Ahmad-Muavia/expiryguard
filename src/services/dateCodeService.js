@@ -1,8 +1,10 @@
 // Runs the trained date-code model in the browser, entirely in Web Workers (the page stays
 // responsive, which matters for the live camera scan):
 //  1. one worker finds the text regions and lines in the photo and cuts out the line images
-//  2. all workers recognise the lines in parallel with the neural network
+//  2. all workers recognise the lines in parallel with the neural network, the others already while
+//     the first one is still searching
 //  3. the planning worker combines them into { text, confidence, lines } (same shape as ocrService)
+// four at most: each takes about 100 MB, and more of them save only a tenth of the time
 const POOL_SIZE = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 1));
 const BASE_URL = new URL(import.meta.env.BASE_URL || '/', window.location.href).href;
 
@@ -23,6 +25,10 @@ function getPool() {
       w.onmessage = (e) => {
         const p = pending.get(e.data.id);
         if (!p) return;
+        if (e.data.part) {
+          p.onPart(e.data.part);
+          return;
+        }
         pending.delete(e.data.id);
         if (e.data.error) p.reject(new Error(e.data.error));
         else p.resolve(e.data);
@@ -38,10 +44,10 @@ function getPool() {
   return pool;
 }
 
-function call(worker, msg, transfer = []) {
+function call(worker, msg, transfer = [], onPart = null) {
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, onPart });
     worker.postMessage({ ...msg, id, baseUrl: BASE_URL }, transfer);
   });
 }
@@ -82,35 +88,49 @@ export async function readWithModel(source, onProgress, options = {}) {
   const workers = getPool();
   const planner = workers[planTurn++ % workers.length];
   onProgress?.({ status: 'Finding text on the product…', progress: 0.08 });
-  const copy = gray.slice(); // the caller keeps its array
-  const planned = await call(planner, { type: 'plan', gray: copy, w, h, options }, [copy.buffer]);
-  const jobs = planned.jobs;
+  const jobs = []; // lines to be read, the longest last
+  const chars = []; // what was read: chars[g][p][i]
+  let found = 0;
   let done = 0;
-  const report = () => onProgress?.({
-    status: `Reading text line ${Math.min(done + 1, jobs.length)} of ${jobs.length}…`,
-    progress: 0.12 + 0.86 * (done / Math.max(1, jobs.length)),
+  let progress = 0.08;
+  let searching = true;
+  let waiting = []; // workers without a line to read
+  const wake = () => {
+    for (const resume of waiting) resume();
+    waiting = [];
+  };
+  const addLines = (part) => {
+    for (const j of part) ((chars[j.g] ??= [])[j.p] ??= [])[j.i] = null;
+    found += part.length;
+    jobs.push(...part);
+    jobs.sort((a, b) => a.width - b.width); // longest first, so the workers finish at about the same time
+    wake();
+  };
+  const copy = gray.slice(); // the caller keeps its array
+  const plan = call(planner, { type: 'plan', gray: copy, w, h, options }, [copy.buffer], addLines).finally(() => {
+    searching = false;
+    wake();
   });
-  report();
-  // longest lines first so the workers finish at about the same time
-  const order = jobs.map((j, k) => k).sort((a, b) => jobs[b].width - jobs[a].width);
-  const chars = [];
-  for (const j of jobs) {
-    chars[j.g] ??= [];
-    chars[j.g][j.p] ??= [];
-  }
-  let cursor = 0;
-  try {
-    await Promise.all(workers.map(async (worker) => {
-      while (cursor < order.length) {
-        const j = jobs[order[cursor++]];
-        const r = await call(worker, { type: 'recognize', data: j.data, width: j.width }, [j.data.buffer]);
-        chars[j.g][j.p][j.i] = r.chars;
-        done++;
-        report();
+  const readLines = async (worker) => {
+    if (worker === planner) await plan;
+    while (jobs.length || searching) {
+      const j = jobs.pop();
+      if (!j) {
+        await new Promise((resume) => waiting.push(resume));
+        continue;
       }
-    }));
+      const r = await call(worker, { type: 'recognize', data: j.data, width: j.width }, [j.data.buffer]);
+      chars[j.g][j.p][j.i] = r.chars;
+      done++;
+      progress = Math.max(progress, 0.12 + 0.86 * (done / found) * (searching ? 0.5 : 1));
+      onProgress?.({ status: `Reading text line ${Math.min(done + 1, found)} of ${found}…`, progress });
+    }
+  };
+  let planned;
+  try {
+    [planned] = await Promise.all([plan, ...workers.map(readLines)]);
   } catch (err) {
-    call(planner, { type: 'drop', planId: planned.id }).catch(() => {});
+    plan.then((p) => call(planner, { type: 'drop', planId: p.id })).catch(() => {});
     throw err;
   }
   const { result } = await call(planner, { type: 'assemble', planId: planned.id, chars });

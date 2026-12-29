@@ -2,7 +2,7 @@
 //  - dates: from the result that yields the most useful dates; fields it missed are filled in
 //    from the other engine
 //  - product name: suggestions from the text of all engines (see productName.js)
-import { parseOcrLines } from './dateParser.js';
+import { MAX_LIFE, parseOcrLines } from './dateParser.js';
 import { suggestProductNames } from './productName.js';
 
 const parse = (r) => parseOcrLines(r.lines, { overallConfidence: r.confidence });
@@ -20,12 +20,23 @@ export function score(result) {
   return parsedScore(parse(result), result);
 }
 
+const valueOf = (parsed, id) => {
+  const c = parsed.candidates.find((x) => x.id === id);
+  return c && c.selected !== null ? c.interpretations[c.selected].value : null;
+};
+
+/** Can a manufacturing date belong to this expiry date? ("2026-12" is a part of "2026-12-31") */
+const canBelong = (start, end) => !start || !end
+  || (start < end && !end.startsWith(start) && end.slice(0, 4) - start.slice(0, 4) <= MAX_LIFE);
+
 /** Add the other engine's dates for fields the primary result did not find. */
 function mergeDates(primary, secondary) {
   const candidates = [...primary.candidates];
   const fields = { ...primary.fields };
+  const end = valueOf(primary, fields.exp || fields.bb);
   for (const [type, id] of Object.entries(secondary.fields)) {
     if (!id || fields[type]) continue;
+    if ((type === 'mfg' || type === 'pkd') && !canBelong(valueOf(secondary, id), end)) continue;
     const c = secondary.candidates.find((x) => x.id === id);
     if (!c) continue;
     // the same date may already be there without a label
@@ -43,33 +54,47 @@ function mergeDates(primary, secondary) {
   return { ...primary, candidates, fields, warnings };
 }
 
-const valueOf = (parsed, id) => {
-  const c = parsed.candidates.find((x) => x.id === id);
-  return c && c.selected !== null ? c.interpretations[c.selected].value : null;
-};
+/**
+ * Add the slower engine's result to one that is already on screen: what is there stays, missing
+ * dates are filled in, and the product name is chosen from the text of both.
+ */
+export function addLater(first, model, other, { knownNames = [] } = {}) {
+  const parsed = other ? mergeDates(first.parsed, parse(other)) : first.parsed;
+  const names = suggestProductNames([model, other].filter(Boolean).map((r) => ({ engine: r.mode, lines: r.lines })), { knownNames });
+  return {
+    ocr: { ...first.ocr, ...(other ? { alternative: { mode: other.mode, text: other.text, confidence: other.confidence } } : {}) },
+    parsed: { ...parsed, productNameGuess: names[0]?.text || '', productNameSuggestions: names },
+  };
+}
+
+/** Was the expiry date read with certainty? */
+export function sureExpiry(parsed) {
+  const end = parsed.candidates.find((c) => c.id === (parsed.fields.exp || parsed.fields.bb));
+  return !!end && !end.lowConfidence && !end.labelAssumed;
+}
 
 /**
  * Is a closer look at the date code needed (see zoomRead.js)? When there is no expiry date, when
- * it was read with low confidence, or when a manufacturing label was read but not its date.
+ * it was read with low confidence or without its label, or when a manufacturing label was read but
+ * not its date.
  */
 export function needsZoom(parsed) {
-  const id = parsed.fields.exp || parsed.fields.bb;
-  if (!id) return true;
+  if (!parsed.fields.exp && !parsed.fields.bb) return true;
   // Dates printed one line above their labels (Olper's) are only understood from the whole block;
   // a small window would pair each date with the wrong label.
   if (parsed.candidates.some((c) => /print shifted/.test(c.labelSource || ''))) return false;
-  const end = parsed.candidates.find((c) => c.id === id);
-  if (end.lowConfidence) return true;
+  if (!sureExpiry(parsed)) return true;
   const types = parsed.labelTypes || [];
   return !parsed.fields.mfg && !parsed.fields.pkd && (types.includes('mfg') || types.includes('pkd'));
 }
 
 /**
  * Dates read by zooming in replace those of the first reading: they were read enlarged and by
- * several windows. The first reading only fills a gap, and only if that makes sense.
+ * several windows. The first reading only fills a gap, and only if that makes sense. An expiry
+ * date that was certain before is not replaced by an uncertain one.
  */
 function preferZoom(parsed, zoom) {
-  const zEnd = zoom.fields.exp || zoom.fields.bb;
+  const zEnd = (zoom.fields.exp || zoom.fields.bb) && (sureExpiry(zoom) || !sureExpiry(parsed));
   const zStart = zoom.fields.mfg || zoom.fields.pkd;
   if (!zEnd && !zStart) return parsed;
   const primary = zEnd ? zoom : parsed;
@@ -83,30 +108,40 @@ function preferZoom(parsed, zoom) {
   for (const k of ['mfg', 'pkd']) {
     const v = fields[k] && valueOf(secondary, fields[k]);
     const c = secondary.candidates.find((x) => x.id === fields[k]);
-    if ((c && c.lowConfidence && secondary === parsed) || (v && end && (v >= end || end.startsWith(v)))) fields[k] = null;
+    if ((c && c.lowConfidence && secondary === parsed) || !canBelong(v, end)) fields[k] = null;
   }
   return mergeDates(primary, { ...secondary, fields });
 }
 
+/** Add what was read by zooming in (result of zoomRead.readZoomed, or null). */
+export function addZoom(result, zoom) {
+  if (!zoom) return result;
+  const { ocr, parsed } = result;
+  const { labelTypes, productNameGuess, productNameSuggestions } = parsed;
+  return {
+    ocr: { ...ocr, text: `${zoom.text}\n${ocr.text}`, lines: [...zoom.lines, ...ocr.lines] },
+    parsed: { ...preferZoom(parsed, parse(zoom)), labelTypes, productNameGuess, productNameSuggestions },
+  };
+}
+
 /**
  * @param results  [{ text, confidence, lines, mode: 'model'|'normal' }] (boxes in the same photo coordinates)
- * @param options  { knownNames, zoom: result of zoomRead.readZoomed or null }
+ * @param options  { knownNames }
  * @returns {{ ocr: {text, confidence, lines, mode, alternative?}, parsed }}
  */
-export function combineResults(results, { knownNames = [], zoom = null } = {}) {
+export function combineResults(results, { knownNames = [] } = {}) {
   const runs = results.map((r) => ({ r, parsed: parse(r) }));
   runs.sort((a, b) => parsedScore(b.parsed, b.r) - parsedScore(a.parsed, a.r));
   const [best, other] = runs;
   let parsed = best.parsed;
   if (other) parsed = mergeDates(parsed, other.parsed);
   const labelTypes = [...new Set(runs.flatMap((x) => x.parsed.labelTypes))];
-  if (zoom) parsed = preferZoom(parsed, parse(zoom));
   const names = suggestProductNames(results.map((r) => ({ engine: r.mode, lines: r.lines })), { knownNames });
   parsed = { ...parsed, labelTypes, productNameGuess: names[0]?.text || '', productNameSuggestions: names };
   const ocr = {
-    text: zoom ? `${zoom.text}\n${best.r.text}` : best.r.text,
+    text: best.r.text,
     confidence: best.r.confidence,
-    lines: zoom ? [...zoom.lines, ...best.r.lines] : best.r.lines,
+    lines: best.r.lines,
     mode: best.r.mode,
     ...(other ? { alternative: { mode: other.r.mode, text: other.r.text, confidence: other.r.confidence } } : {}),
   };

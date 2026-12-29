@@ -3,8 +3,10 @@ import CameraScanner from '../components/CameraScanner.jsx';
 import DateConfirmation from '../components/DateConfirmation.jsx';
 import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
+import { warmUpModel } from '../services/dateCodeService.js';
+import { warmUpOcr } from '../services/ocrService.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
-import { detectBarcodeFromDataUrl, lookupBarcode, saveBarcode } from '../services/barcodeService.js';
+import { detectBarcodeFromDataUrl, lookupBarcode, saveBarcode, warmUpBarcode } from '../services/barcodeService.js';
 import { findInCatalogue } from '../services/catalogue.js';
 import { receiveStock, undoReceipt } from '../services/stockService.js';
 
@@ -29,7 +31,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [prefs, setPrefs] = useState(loadPrefs);
   const [stage, setStage] = useState('camera'); // camera | analyzing | review
   const [image, setImage] = useState(null);
-  const [analysis, setAnalysis] = useState(null); // { ocr, parsed }
+  const [analysis, setAnalysis] = useState(null); // { ocr, parsed, pending: the name is still being read }
   const [progress, setProgress] = useState({ status: '', progress: 0 });
   const [analyzeError, setAnalyzeError] = useState('');
   const [saved, setSaved] = useState(null); // the last delivery: { id, at, units, message, undo }
@@ -52,6 +54,11 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   }, [prefs]);
 
+  // Load the engines while the camera starts, so the first picture need not wait for them.
+  useEffect(() => {
+    warmUpModel().catch(() => {}).then(warmUpBarcode).catch(() => {}).then(warmUpOcr).catch(() => {});
+  }, []);
+
   const lookup = useCallback(
     async (code) => {
       const own = findInCatalogue(products, code);
@@ -70,7 +77,8 @@ export default function Scan({ products = [], onSaved, navigate }) {
     return { code, product };
   };
 
-  const analyze = async (img, known) => {
+  /** known: { code, product } if the barcode was seen before; live: what the camera already read in img */
+  const analyze = async (img, known, live) => {
     const id = ++runRef.current;
     setImage(img);
     setAnalysis(null);
@@ -78,20 +86,31 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setAdjusting(false);
     setProgress({ status: 'Starting…', progress: 0 });
     setStage('analyzing');
+    let shown = false;
     try {
       const knownNames = products.map((p) => p.name);
-      const [result, found] = await Promise.all([
-        analyzeImage(img, { printType: prefs.printType, knownNames }, setProgress),
-        known?.product ? known : identify(img, known?.code),
-      ]);
-      if (runRef.current !== id) return;
-      setBarcode(found);
-      setAnalysis(result);
-      setRunId(id);
-      setStage('review');
+      // As soon as the dates are certain they are shown; the name and the product follow.
+      const show = (result, found, pending) => {
+        if (runRef.current !== id) return;
+        shown = true;
+        setBarcode(found);
+        setAnalysis({ ...result, pending });
+        setRunId(id);
+        setStage('review');
+      };
+      const seen = { code: known?.code || '', product: known?.product || null };
+      let found = seen.product ? seen : null;
+      const identified = found || identify(img, seen.code).then((r) => (found = r));
+      const result = await analyzeImage(img, { printType: prefs.printType, knownNames, live, onDates: (r) => show(r, seen, true) }, setProgress);
+      if (!found) show(result, seen, true); // an online lookup may take seconds
+      show(result, await identified, false);
     } catch (err) {
       if (runRef.current !== id) return;
       console.error(err);
+      if (shown) {
+        setAnalysis((a) => a && { ...a, pending: false }); // the dates are there; the name is typed
+        return;
+      }
       setAnalyzeError(err.message || 'Reading the picture failed.');
     }
   };
@@ -205,7 +224,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
         <section className="card">
           <CameraScanner
             onCapture={(img, meta) => {
-              analyze(img, { code: meta?.barcode?.rawValue || '' });
+              analyze(img, { code: meta?.barcode?.rawValue || '', product: meta?.barcode?.product || null }, meta?.live);
             }}
             onLookup={lookup}
             autoDetect={prefs.autoDetect}
@@ -309,7 +328,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
           </aside>
           <div className="review-main">
             {saveError && <div className="notice notice-error">{saveError}</div>}
-            <DateConfirmation key={runId} parsed={analysis.parsed} ocr={analysis.ocr} onSave={handleSave} onCancel={backToCamera} saving={saving} barcode={barcode.code} found={barcode.product} onLookup={lookup} products={products} lastSaved={saved?.undo ? saved : null} />
+            <DateConfirmation key={runId} parsed={analysis.parsed} ocr={analysis.ocr} pending={!!analysis.pending} onSave={handleSave} onCancel={backToCamera} saving={saving} barcode={barcode.code} found={barcode.product} onLookup={lookup} products={products} lastSaved={saved?.undo ? saved : null} />
           </div>
         </div>
       )}

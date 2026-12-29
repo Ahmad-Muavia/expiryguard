@@ -2,8 +2,8 @@
  * Tests for the trained date-code model and the whole-image reading pipeline
  * (run with: npm run test:model;  add -- --quick to test every 4th image only)
  *
- *  1. Parity: both inference engines (plain JavaScript and ONNX Runtime Web) must reproduce
- *     PyTorch's output on a fixture line.
+ *  1. Parity: both inference engines must reproduce PyTorch's output on a fixture line: plain
+ *     JavaScript exactly, ONNX Runtime Web (8-bit weights) the same text.
  *  2. Close-ups (training/testdata): synthetic photos of date-code areas, held-out seed.
  *  3. Whole products (training/fullscenes): synthetic package photos where the date code is a
  *     small part of the picture, incl. the REAL dot-matrix code pasted onto packages; at photo
@@ -16,7 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runModel, ctcDecode } from '../src/ml/convnet.js';
-import { readDateCodesAsync, normalizeLine, downscaleGray } from '../src/ml/dateCodeReader.js';
+import { readDateCodesAsync, normalizeLine } from '../src/ml/dateCodeReader.js';
+import { downscaleGray } from '../src/ml/imageTransforms.js';
 import { parseOcrLines } from '../src/services/dateParser.js';
 import { readPgm, judgeParsed, judgeName } from './lib/evalUtils.mjs';
 import { loadEngines } from './lib/engine.mjs';
@@ -33,7 +34,7 @@ console.log(`Model: ${model.spec.name}, ${model.spec.layers.length} layers, ${mo
   const fxPath = process.env.MODEL_DIR ? path.resolve(root, process.env.MODEL_DIR, 'parity_fixture.json') : path.join(root, 'training', 'parity_fixture.json');
   const fx = JSON.parse(fs.readFileSync(fxPath, 'utf8'));
   const input = normalizeLine(Float32Array.from(fx.pixels));
-  for (const [name, out] of [['JavaScript engine', runModel(model, input, fx.width)], ['ONNX Runtime', await ort.infer(input, fx.width)]]) {
+  for (const [name, out, limit, exact] of [['JavaScript engine', runModel(model, input, fx.width), 1e-3, true], ['ONNX Runtime, 8-bit', await ort.infer(input, fx.width), 0.1, false]]) {
     let maxDiff = 0;
     fx.probs_first_rows.forEach((row, t) => row.forEach((p, k) => {
       maxDiff = Math.max(maxDiff, Math.abs(p - out.probs[t * out.K + k]));
@@ -44,11 +45,11 @@ console.log(`Model: ${model.spec.name}, ${model.spec.layers.length} layers, ${mo
       for (let k = 1; k < out.K; k++) if (out.probs[t * out.K + k] > out.probs[t * out.K + b]) b = k;
       argmax.push(b);
     }
-    const same = argmax.length === fx.argmax.length && argmax.every((v, i) => v === fx.argmax[i]);
+    const other = argmax.filter((v, i) => v !== fx.argmax[i]).length;
     const text = ctcDecode(model, out).map((c) => c.char).join('').trim();
-    const ok = maxDiff < 1e-3 && same;
+    const ok = maxDiff < limit && argmax.length === fx.argmax.length && text === fx.text && !(exact && other);
     if (!ok) failures++;
-    console.log(`[parity, ${name}] ${ok ? 'PASS' : 'FAIL'}  max prob diff ${maxDiff.toExponential(2)}, argmax identical: ${same}, read "${text}" (truth "${fx.text}")`);
+    console.log(`[parity, ${name}] ${ok ? 'PASS' : 'FAIL'}  max prob diff ${maxDiff.toExponential(2)}, ${other} of ${argmax.length} steps differ, read "${text}" (truth "${fx.text}")`);
   }
 }
 

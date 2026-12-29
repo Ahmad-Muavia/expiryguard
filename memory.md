@@ -17,7 +17,7 @@ and how it was tested.
     reminders, notifications
   - `src/utils/dateUtils.js`: expiry status (Safe >30 days, Expiring Soon 1–30, Today, Expired,
     Unknown)
-- **Tests:** `npm run test:parser`, `npm run test:scan`, `npm run test:model` (~15 min),
+- **Tests:** `npm run test:parser`, `npm run test:scan`, `npm run test:model`,
   `npm run test:quick`, `npm run compare:engines`
 - **Version control:** git repository (initial commit `031e55c`). `training/realtest/web/` (real
   photos) is kept out of git.
@@ -34,6 +34,29 @@ and how it was tested.
 - **Tested:** (commands run and their results)
 - **Review notes / open questions:** 
 -->
+
+### 2026-12-29 – Date detection about 2.5 times faster
+
+- **What:** photos show the dates as soon as they are certain; the product name follows. The live camera
+  now also looks closer (zoom), so it finds small date codes on a whole pack. Photos lying sideways or
+  upside down are recognised and turned. The barcode engine is part of the app; it used to be downloaded
+  from the internet at the first scan, which took about a second and failed offline.
+- **Model:** the same trained weights, stored as 8-bit numbers: 0.8 MB instead of 3 MB, about 1.6x
+  faster, same error rate. `training/datecode_float.onnx` is the 32-bit version it is made from
+  (`training/quantize_onnx.py`). It was not trained again.
+- **Also fixed:** `E10/25 EXP:09/28` (first label only half read) gave 10/25 as expiry date; digits inside
+  batch numbers were taken for dates; a manufacturing date more than 8 years before the expiry date.
+- **Why:** requested: reading took too long.
+- **Files:** new `src/ml/windowFilter.js`, `src/services/liveReader.js`, `training/quantize_onnx.py`;
+  `lineDetector.js`, `textRegions.js`, `dateCodeReader.js`, `dateCode.worker.js`, `dateCodeService.js`,
+  `zoomRead.js`, `scanPipeline.js`, `robustRead.js`, `combineResults.js`, `dateParser.js`,
+  `liveDetector.js`, `barcodeService.js`, `CameraScanner.jsx`, `Scan.jsx`, `DateConfirmation.jsx`, tests.
+- **Tested:** all suites, the model test on newly generated test sets, and Edge with the old and the new
+  version reading in turns: five real photos 4.0 s before, 1.6 s now on average (one of them is not
+  faster: 1.9 and 2.0 s), a photo without a date 8.9 and 6.8 s. Live camera with simulated webcam videos
+  of the five packs: expiry date right in all, after 1.4 to 3.3 s, the hardest after 8 to 9 s; before,
+  nothing was found within 14 s. Accuracy figures: README, section 8.
+- **Review notes:** not tested with a real webcam. The five photos were also used to develop this.
 
 ### 2026-12-29 – Sample stock removed from the website
 

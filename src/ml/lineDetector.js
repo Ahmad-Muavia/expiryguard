@@ -5,18 +5,22 @@
  *  2. Threshold the ink map.
  *  3. Deskew: try angles -10..10 degrees and keep the one whose row profile is sharpest.
  *  4. Horizontal projection profile -> text bands; merge split bands, drop noise.
- *  5. Each band is split horizontally at very wide gaps into separate text blocks.
+ *  5. The horizontal extent of each band gives the line.
  *
  * Works on dotted print because the profile is smoothed over a few pixels, so the gaps
  * between dot rows do not split a line.
  *
- * gray: Float32Array/Uint8Array (0..255), row-major, size w*h.
- * Returns { angle, polarity, lines: [{ y0, y1, x0, x1 }] } in deskewed coordinates, where
- *   deskewed (u, v) relates to the image (x, y) by  v = y*cos(a) - x*sin(a),  u = x*cos(a) + y*sin(a).
+ * Lines are given in deskewed coordinates: a deskewed point (u, v) relates to the image point
+ * (x, y) by  v = y*cos(a) - x*sin(a),  u = x*cos(a) + y*sin(a).
+ *
+ * These steps run for every photo, camera frame and zoom window, so the loops are written for
+ * speed: pictures are walked row by row, and the ink pixels are kept in typed arrays.
  */
+import { downscaleGray } from './imageTransforms.js';
+import { filter2d } from './windowFilter.js';
 
+/** Running-mean blur with clamped edges (horizontal radius r, vertical radius ry). */
 export function boxBlur(src, w, h, r, ry = r) {
-  // separable running-mean blur with clamped edges (horizontal radius r, vertical radius ry)
   const tmp = new Float32Array(w * h);
   const out = new Float32Array(w * h);
   const win = 2 * r + 1;
@@ -30,93 +34,64 @@ export function boxBlur(src, w, h, r, ry = r) {
       acc += src[row + Math.min(w - 1, x + r + 1)] - src[row + Math.max(0, x - r)];
     }
   }
-  for (let x = 0; x < w; x++) {
-    let acc = 0;
-    for (let i = -ry; i <= ry; i++) acc += tmp[Math.min(h - 1, Math.max(0, i)) * w + x];
-    for (let y = 0; y < h; y++) {
-      out[y * w + x] = acc / winY;
-      acc += tmp[Math.min(h - 1, y + ry + 1) * w + x] - tmp[Math.max(0, y - ry) * w + x];
+  const acc = new Float64Array(w); // one running sum per column
+  for (let i = -ry; i <= ry; i++) {
+    const row = Math.min(h - 1, Math.max(0, i)) * w;
+    for (let x = 0; x < w; x++) acc[x] += tmp[row + x];
+  }
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    const add = Math.min(h - 1, y + ry + 1) * w;
+    const sub = Math.max(0, y - ry) * w;
+    for (let x = 0; x < w; x++) {
+      out[row + x] = acc[x] / winY;
+      acc[x] += tmp[add + x] - tmp[sub + x];
     }
   }
   return out;
 }
 
 /**
- * p-quantile of non-negative values in 0..256 (grey-level differences), from a histogram with
- * 1/16-level bins: O(n) instead of sorting.
+ * Quantiles (each p of ps) of non-negative values in 0..256 (grey-level differences), from a
+ * histogram with 1/16-level bins: O(n) instead of sorting. Every step-th value is counted.
  */
-export function percentile(arr, p, step = 1) {
+export function quantiles(arr, ps, step = 1) {
   const BINS = 4096;
   const hist = new Uint32Array(BINS);
   let n = 0;
   for (let i = 0; i < arr.length; i += step, n++) {
-    const b = Math.floor(arr[i] * 16);
-    hist[b < 0 ? 0 : b >= BINS ? BINS - 1 : b]++;
+    const b = (arr[i] * 16) | 0;
+    hist[b < BINS ? b : BINS - 1]++;
   }
-  const target = Math.min(n - 1, Math.floor(p * n));
-  let acc = 0;
-  for (let b = 0; b < BINS; b++) {
-    acc += hist[b];
-    if (acc > target) return (b + 0.5) / 16;
-  }
-  return 0;
+  return ps.map((p) => {
+    const target = Math.min(n - 1, Math.floor(p * n));
+    let acc = 0;
+    for (let b = 0; b < BINS; b++) {
+      acc += hist[b];
+      if (acc > target) return (b + 0.5) / 16;
+    }
+    return 0;
+  });
 }
 
-/**
- * Sliding-window max (isMax) or min over 1-D runs, O(n) with a monotonic deque.
- * Values are negated for min so one tight loop serves both (no per-pixel closures).
- */
-const DQ = { idx: new Int32Array(0), val: new Float32Array(0) };
-function slide1d(src, dst, n, stride, offset, r, isMax) {
-  if (DQ.idx.length < n) {
-    DQ.idx = new Int32Array(n);
-    DQ.val = new Float32Array(n);
-  }
-  const di = DQ.idx;
-  const dv = DQ.val;
-  const sg = isMax ? 1 : -1;
-  let head = 0;
-  let tail = 0;
-  for (let i = 0; i < n + r; i++) {
-    if (i < n) {
-      const x = sg * src[offset + i * stride];
-      while (tail > head && x >= dv[tail - 1]) tail--;
-      di[tail] = i;
-      dv[tail++] = x;
-    }
-    const c = i - r; // output index whose window [c-r, c+r] is now complete
-    if (c >= 0) {
-      while (di[head] < c - r) head++;
-      dst[offset + c * stride] = sg * dv[head];
-    }
-  }
-}
-
-export function filter2d(src, w, h, r, isMax) {
-  const tmp = new Float32Array(w * h);
-  const out = new Float32Array(w * h);
-  for (let y = 0; y < h; y++) slide1d(src, tmp, w, 1, y * w, r, isMax);
-  for (let x = 0; x < w; x++) slide1d(tmp, out, h, w, x, r, isMax);
-  return out;
+/** Median of a map and the median distance from it (= noise level of a mostly empty map). */
+export function noiseLevel(map, step, median) {
+  const devs = new Float32Array(Math.ceil(map.length / step));
+  for (let i = 0, k = 0; i < map.length; i += step, k++) devs[k] = Math.abs(map[i] - median);
+  return quantiles(devs, [0.5])[0];
 }
 
 /**
  * Ink map for one polarity via a morphological top-hat: a grayscale closing (dark print) or
- * opening (light print) with a window wider than a stroke removes the strokes/dots but keeps
- * large regions (stickers, shadows, package graphics). The difference is the print itself.
+ * opening (light print) with a window wider than a stroke (2r+1 px) removes the strokes/dots but
+ * keeps large regions (stickers, shadows, package graphics). The difference is the print itself.
  */
-export function inkMap(gray, w, h, polarity) {
-  const r = Math.max(4, Math.min(15, Math.round(Math.min(w, h) / 36)));
+export function topHat(gray, w, h, r, polarity) {
   const dark = polarity === 'dark';
   const bg = filter2d(filter2d(gray, w, h, r, dark), w, h, r, !dark);
   const ink = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const d = dark ? bg[i] - gray[i] : gray[i] - bg[i];
-    ink[i] = d > 0 ? d : 0;
-  }
-  // smoothing so dots/strokes become solid regions and noise averages out; less vertically,
-  // so that the small gap between two closely printed lines survives
-  return boxBlur(ink, w, h, 2, 1);
+  for (let i = 0; i < w * h; i++) ink[i] = dark ? bg[i] - gray[i] : gray[i] - bg[i];
+  return ink;
 }
 
 function smooth1d(a, r) {
@@ -147,119 +122,105 @@ function runs(profile, thr) {
 
 const DETECT_MAX_SIDE = 900;
 
-function shrink(gray, w, h, f) {
-  const nw = Math.max(1, Math.round(w / f));
-  const nh = Math.max(1, Math.round(h / f));
-  const out = new Float32Array(nw * nh);
-  for (let y = 0; y < nh; y++) {
-    const ya = Math.floor((y * h) / nh);
-    const yb = Math.max(ya + 1, Math.floor(((y + 1) * h) / nh));
-    for (let x = 0; x < nw; x++) {
-      const xa = Math.floor((x * w) / nw);
-      const xb = Math.max(xa + 1, Math.floor(((x + 1) * w) / nw));
-      let acc = 0;
-      for (let yy = ya; yy < yb; yy++) for (let xx = xa; xx < xb; xx++) acc += gray[yy * w + xx];
-      out[y * nw + x] = acc / ((yb - ya) * (xb - xa));
-    }
-  }
-  return { gray: out, w: nw, h: nh, f: w / nw };
+/** The picture lines are detected in: area-averaging suppresses texture and sensor noise. */
+export function detectionImage(gray, w, h) {
+  const side = Math.max(w, h);
+  if (side <= DETECT_MAX_SIDE) return { gray, w, h, f: 1 };
+  const small = downscaleGray(gray, w, h, side / DETECT_MAX_SIDE);
+  return { ...small, f: w / small.w };
 }
 
-export function detectLines(grayIn, wIn, hIn, { polarity = 'auto' } = {}) {
-  // Detect at a reduced resolution: area-averaging suppresses texture/sensor noise.
-  const small = Math.max(wIn, hIn) > DETECT_MAX_SIDE
-    ? shrink(grayIn, wIn, hIn, Math.max(wIn, hIn) / DETECT_MAX_SIDE)
-    : { gray: grayIn, w: wIn, h: hIn, f: 1 };
-  const { gray, w, h, f } = small;
-  // Polarity: in the correct polarity the top-hat responds to the strokes, which cover far
-  // fewer pixels than the gaps around them (what the opposite polarity responds to). So the
-  // map whose strong responses are sparser is the print.
-  const step0 = Math.max(1, Math.floor((w * h) / 200000));
-  let pol = polarity;
-  let ink;
-  if (polarity === 'auto') {
-    const dk = inkMap(gray, w, h, 'dark');
-    const lt = inkMap(gray, w, h, 'light');
-    const strongFraction = (m) => {
-      const t = 0.5 * percentile(m, 0.995, step0);
-      let n = 0;
-      let k = 0;
-      for (let i = 0; i < m.length; i += step0, k++) if (m[i] > t) n++;
-      return n / Math.max(1, k);
-    };
-    pol = strongFraction(lt) < 0.8 * strongFraction(dk) ? 'light' : 'dark';
-    ink = pol === 'dark' ? dk : lt;
-  } else {
-    ink = inkMap(gray, w, h, pol);
-  }
-  const p995 = percentile(ink, 0.995, step0);
-  const med = percentile(ink, 0.5, step0);
-  // median absolute deviation of the (mostly background) ink map = noise level
-  const devs = new Float32Array(Math.ceil(ink.length / step0));
-  for (let i = 0, k = 0; i < ink.length; i += step0, k++) devs[k] = Math.abs(ink[i] - med);
-  const mad = percentile(devs, 0.5);
-  const thr = Math.max(6, 0.3 * p995, med + 6 * mad);
-  const pts = [];
-  for (let y = 0; y < h; y++) {
-    for (let x = 0; x < w; x++) {
-      const v = ink[y * w + x];
-      if (v > thr) pts.push(x, y, v);
+/**
+ * @param image     from detectionImage()
+ * @param polarity  'dark' (print on a lighter ground) or 'light'
+ * @returns {{ angle, polarity, lines: [{ y0, y1, x0, x1, mass, role, group }], alt? }} lines in the
+ *          coordinates of the picture given to detectionImage()
+ */
+export function detectLines({ gray, w, h, f }, polarity) {
+  const r = Math.max(4, Math.min(15, Math.round(Math.min(w, h) / 36)));
+  // smoothing so dots/strokes become solid regions and noise averages out; less vertically,
+  // so that the small gap between two closely printed lines survives
+  const ink = boxBlur(topHat(gray, w, h, r, polarity), w, h, 2, 1);
+  const step = Math.max(1, Math.floor((w * h) / 200000));
+  const [p995, med] = quantiles(ink, [0.995, 0.5], step);
+  const thr = Math.max(6, 0.3 * p995, med + 6 * noiseLevel(ink, step, med));
+  // the ink pixels
+  const xs = new Int16Array(w * h);
+  const ys = new Int16Array(w * h);
+  let n = 0;
+  for (let y = 0, i = 0; y < h; y++) {
+    for (let x = 0; x < w; x++, i++) {
+      if (ink[i] > thr) {
+        xs[n] = x;
+        ys[n++] = y;
+      }
     }
   }
-  let best = null;
-  if (pts.length >= 30) {
-    best = detectFromPoints(pts, w, h, 1);
-    best.polarity = pol;
-  }
-  if (!best) return { angle: 0, polarity: 'dark', lines: [] };
+  if (n < 10) return { angle: 0, polarity, lines: [] };
+  const best = detectFromPoints({ xs, ys, n }, w, h);
   // back to input resolution (rotation is about the origin, so coordinates scale linearly)
   const up = (ls) => ls.map((l) => ({ ...l, y0: l.y0 * f, y1: l.y1 * f, x0: l.x0 * f, x1: l.x1 * f }));
-  best.lines = up(best.lines);
-  if (best.alt) best.alt = { ...best.alt, lines: up(best.alt.lines), polarity: pol };
-  return best;
+  return { ...best, polarity, lines: up(best.lines), ...(best.alt && { alt: { ...best.alt, polarity, lines: up(best.alt.lines) } }) };
 }
 
-function profileFor(pts, angle, w, h) {
+/** Number of ink pixels per deskewed row (v + off). */
+function profileFor({ xs, ys, n }, angle, w, h) {
   const s = Math.sin(angle);
   const c = Math.cos(angle);
-  const off = Math.ceil(w * Math.abs(s)) + 2;
-  const n = Math.ceil(h * c + w * Math.abs(s)) + 4;
-  const prof = new Float32Array(n);
-  for (let i = 0; i < pts.length; i += 3) {
-    const v = pts[i + 1] * c - pts[i] * s + off;
-    const k = Math.round(v);
-    if (k >= 0 && k < n) prof[k] += 1;
+  const off = Math.ceil(Math.max(0, w * s)) + 2; // rows above the picture's own first row
+  const prof = new Int32Array(Math.ceil(h * c + w * Math.abs(s)) + 4);
+  for (let i = 0; i < n; i++) {
+    const k = Math.floor(ys[i] * c - xs[i] * s + off + 0.5);
+    if (k < prof.length) prof[k]++;
   }
   return { prof, off };
 }
 
-function detectFromPoints(pts, w, h, step) {
+function detectFromPoints(pts, w, h) {
   // 1) deskew: coarse search, then refine
-  const sharp = (angle) => {
-    const { prof } = profileFor(pts, angle, w, h);
-    const sm = smooth1d(prof, 1);
+  const sharp = (deg) => {
+    const sm = smooth1d(profileFor(pts, (deg * Math.PI) / 180, w, h).prof, 1);
     let s2 = 0;
     for (let i = 0; i < sm.length; i++) s2 += sm[i] * sm[i];
     return s2;
   };
   let bestA = 0;
   let bestS = -1;
-  for (let deg = -10; deg <= 10; deg += 1) {
-    const sc = sharp((deg * Math.PI) / 180);
+  const tryAngle = (deg) => {
+    const sc = sharp(deg);
     if (sc > bestS) {
       bestS = sc;
       bestA = deg;
     }
+  };
+  for (let deg = -10; deg <= 10; deg += 1) tryAngle(deg);
+  const coarse = bestA;
+  for (let deg = coarse - 0.75; deg <= bestA + 0.75; deg += 0.25) tryAngle(deg);
+
+  // The sharpest profile is not always the right angle: when two layers of print sit half a line
+  // apart (bold labels printed on a carton, the inkjet date lines between them), lining one layer
+  // up with the other's gaps can look "sharp". So angles near the sharpest one are tried too; the
+  // nearby angle that separates the most lines (more than the sharpest, with the same strict
+  // valley tests) is returned as `alt`, a second line plan for the reader.
+  const res = bandsAt(pts, w, h, bestA);
+  if (!res) return { angle: (bestA * Math.PI) / 180, lines: [] };
+  const main = linesFor(pts, res);
+  const count = (list) => list.filter((l) => l.role !== 'whole').length;
+  let alt = null;
+  for (const d of [-0.5, 0.5, -1, 1, -1.5, 1.5]) {
+    const near = bandsAt(pts, w, h, bestA + d);
+    const most = count((alt || main).lines);
+    if (!near || count(near.bands) <= most) continue; // a band gives one line at most
+    const ln = linesFor(pts, near);
+    if (count(ln.lines) > most) alt = ln;
   }
-  for (let deg = bestA - 0.75; deg <= bestA + 0.75; deg += 0.25) {
-    const sc = sharp((deg * Math.PI) / 180);
-    if (sc > bestS) {
-      bestS = sc;
-      bestA = deg;
-    }
-  }
-  // 2) + 3) text bands at one angle (degrees)
-  const bandsAt = (deg) => {
+  // The alternative is not trusted on line count alone: the reader recognises both and keeps the
+  // reading the model is more confident about (see planLines / pickBest).
+  return alt ? { ...main, alt } : main;
+}
+
+/** Text bands (row ranges of the profile) at one angle, in degrees. */
+function bandsAt(pts, w, h, deg) {
   const angle = (deg * Math.PI) / 180;
   const { prof, off } = profileFor(pts, angle, w, h);
 
@@ -267,15 +228,12 @@ function detectFromPoints(pts, w, h, step) {
   const sm = smooth1d(prof, 2);
   let maxP = 0;
   for (const v of sm) maxP = Math.max(maxP, v);
-  let bands = runs(sm, maxP * 0.06).map(([a, b]) => ({ a, b }));
+  const bands = runs(sm, maxP * 0.06).map(([a, b]) => ({ a, b }));
   if (!bands.length) return null;
 
   // 3) merge bands separated by small gaps (dot rows, accents), relative to typical height
-  const typical = () => {
-    const hs = bands.map((b) => b.b - b.a).sort((x, y) => x - y);
-    return hs[Math.floor(hs.length * 0.75)] || 1;
-  };
-  let th = typical();
+  const heights = bands.map((b) => b.b - b.a).sort((x, y) => x - y);
+  const th = heights[Math.floor(heights.length * 0.75)] || 1;
   const merged = [];
   for (const b of bands) {
     const last = merged[merged.length - 1];
@@ -307,8 +265,7 @@ function detectFromPoints(pts, w, h, step) {
     if (Math.min(pl, pr) - bestV < 0.4 * peak) return null; // no real valley
     return best;
   };
-  th = typical();
-  const minH = Math.max(4 / step, 0.35 * th);
+  const minH = Math.max(4, 0.35 * th);
   const out = [];
   let group = 0;
   for (const b of merged) {
@@ -322,57 +279,50 @@ function detectFromPoints(pts, w, h, step) {
     out.push({ ...b, role: 'whole', group });
     out.push({ a: b.a, b: cut, role: 'part', group }, { a: cut + 1, b: b.b, role: 'part', group });
   }
-  return { angle, prof, off, sm, bands: out };
-  };
+  return { angle, off, rows: sm.length, bands: out };
+}
 
-  // The sharpest profile is not always the right angle: when two layers of print sit half a line
-  // apart (bold labels printed on a carton, the inkjet date lines between them), lining one layer
-  // up with the other's gaps can look "sharp". So angles near the sharpest one are tried too; the
-  // nearby angle that separates the most lines (more than the sharpest, with the same strict
-  // valley tests) is returned as `alt`, a second line plan for the reader.
-  const res = bandsAt(bestA);
-  if (!res) return { angle: (bestA * Math.PI) / 180, lines: [], contrast: 0 };
-  const main = linesFor(res);
-  const lineCount = (r) => r.lines.filter((l) => l.role !== 'whole').length;
-  let alt = null;
-  for (const d of [-0.5, 0.5, -1, 1, -1.5, 1.5]) {
-    const r = bandsAt(bestA + d);
-    if (!r) continue;
-    const ln = linesFor(r);
-    if (lineCount(ln) > lineCount(alt || main)) alt = ln;
-  }
-  // The alternative is not trusted on line count alone: the reader recognises both and keeps the
-  // reading the model is more confident about (see planLines / pickBest).
-  return alt ? { ...main, alt } : main;
-
-  // 4) horizontal extent of each band (in deskewed u coordinate)
-  function linesFor({ angle, off, sm, bands }) {
+/** 4) The horizontal extent of each band (in deskewed u coordinates) makes it a line. */
+function linesFor({ xs, ys, n }, { angle, off, rows, bands }) {
   const s = Math.sin(angle);
   const c = Math.cos(angle);
-  const lines = [];
-  for (const b of bands) {
-    const bh = b.b - b.a;
-    const cols = new Map();
-    let mass = 0;
-    let uMin = Infinity;
-    let uMax = -Infinity;
-    const us = [];
-    for (let i = 0; i < pts.length; i += 3) {
-      const v = pts[i + 1] * c - pts[i] * s + off;
-      if (v < b.a || v > b.b) continue;
-      const u = pts[i] * c + pts[i + 1] * s;
-      us.push(u);
-      mass++;
-      if (u < uMin) uMin = u;
-      if (u > uMax) uMax = u;
+  // The band of each profile row. Bands do not overlap, except that the two parts of a split band
+  // lie inside the whole one: hence two lists.
+  const lists = [new Int16Array(rows + 1).fill(-1), new Int16Array(rows + 1).fill(-1)];
+  bands.forEach((b, k) => lists[b.role === 'part' ? 1 : 0].fill(k, b.a, b.b + 1));
+  const stat = bands.map(() => ({ mass: 0, uMin: Infinity, uMax: -Infinity }));
+  const each = (visit) => {
+    for (const list of lists) {
+      for (let i = 0; i < n; i++) {
+        const v = ys[i] * c - xs[i] * s + off;
+        const k = v < list.length ? list[Math.floor(v)] : -1;
+        if (k >= 0 && v <= bands[k].b) visit(k, xs[i] * c + ys[i] * s);
+      }
     }
-    if (mass < 15) continue;
-    // Horizontal extent: one span per band (labels in columns stay on one line for the parser).
-    // Isolated specks far from the text (tiny clusters separated by > 3 line heights) are ignored.
-    const binW = Math.max(1, bh / 4);
-    const nb = Math.ceil((uMax - uMin) / binW) + 1;
-    const hist = new Float32Array(nb);
-    for (const u of us) hist[Math.floor((u - uMin) / binW)]++;
+  };
+  each((k, u) => {
+    const t = stat[k];
+    t.mass++;
+    if (u < t.uMin) t.uMin = u;
+    if (u > t.uMax) t.uMax = u;
+  });
+  stat.forEach((t, k) => {
+    t.binW = Math.max(1, (bands[k].b - bands[k].a) / 4);
+    t.hist = new Int32Array(t.mass < 15 ? 0 : Math.ceil((t.uMax - t.uMin) / t.binW) + 1);
+  });
+  each((k, u) => {
+    const t = stat[k];
+    if (t.hist.length) t.hist[Math.floor((u - t.uMin) / t.binW)]++;
+  });
+
+  const lines = [];
+  bands.forEach((b, k) => {
+    const { hist, binW, uMin } = stat[k];
+    const nb = hist.length;
+    if (!nb) return;
+    const bh = b.b - b.a;
+    // One span per band (labels in columns stay on one line for the parser). Isolated specks far
+    // from the text (tiny clusters separated by > 3 line heights) are ignored.
     const clusters = [];
     let start = -1;
     let gap = 0;
@@ -390,42 +340,25 @@ function detectFromPoints(pts, w, h, step) {
     if (start >= 0) clusters.push([start, nb - gap]);
     let i0 = Infinity;
     let i1 = -Infinity;
-    let segMass = 0;
+    let mass = 0;
     for (const [c0, c1] of clusters) {
       let m = 0;
       for (let i = c0; i < c1; i++) m += hist[i];
       if (m < 10 && (c1 - c0) * binW < bh * 0.25) continue; // speck
       i0 = Math.min(i0, c0);
       i1 = Math.max(i1, c1);
-      segMass += m;
+      mass += m;
     }
-    if (!Number.isFinite(i0) || segMass < 10) continue;
-    lines.push({ y0: b.a - off, y1: b.b - off, x0: uMin + i0 * binW, x1: uMin + i1 * binW, mass: segMass, role: b.role, group: b.group });
-  }
-  // contrast: how well separated lines are from the gaps between them (for polarity choice)
-  let inBand = 0;
-  let nIn = 0;
-  let outBand = 0;
-  let nOut = 0;
-  for (let i = 0; i < sm.length; i++) {
-    const v = i - off;
-    if (lines.some((l) => v >= l.y0 && v <= l.y1)) {
-      inBand += sm[i];
-      nIn++;
-    } else {
-      outBand += sm[i];
-      nOut++;
-    }
-  }
-  const contrast = nIn ? inBand / nIn / (outBand / Math.max(1, nOut) + 1e-3) : 0;
+    if (!Number.isFinite(i0) || mass < 10) return;
+    lines.push({ y0: b.a - off, y1: b.b - off, x0: uMin + i0 * binW, x1: uMin + i1 * binW, mass, role: b.role, group: b.group });
+  });
   // drop specks: segments with far less ink per area than the real text lines
   const dens = (l) => l.mass / Math.max(1, (l.x1 - l.x0) * (l.y1 - l.y0));
   const topDens = Math.max(0, ...lines.map((l) => (l.x1 - l.x0 > 3 * (l.y1 - l.y0) ? dens(l) : 0)));
   const maxMass = Math.max(0, ...lines.map((l) => l.mass));
   const kept = lines.filter((l) => l.mass >= 0.08 * maxMass && (!topDens || dens(l) >= 0.3 * topDens));
   kept.sort((p, q) => p.y0 - q.y0 || p.x0 - q.x0);
-  return { angle, lines: kept, contrast };
-  }
+  return { angle, lines: kept };
 }
 
 /**
@@ -446,38 +379,51 @@ export function extractLine(gray, w, h, angle, line, outH = 32) {
   const c = Math.cos(angle);
   // supersample when shrinking so thin dots are averaged, not skipped
   const ss = Math.min(4, Math.max(1, Math.ceil(1 / scale)));
-  const data = new Float32Array(outW * outH);
-  const sample = (x, y) => {
-    if (x < 0) x = 0;
-    if (y < 0) y = 0;
-    if (x > w - 1) x = w - 1;
-    if (y > h - 1) y = h - 1;
-    const x0 = Math.floor(x);
-    const y0 = Math.floor(y);
-    const x1 = Math.min(w - 1, x0 + 1);
-    const y1 = Math.min(h - 1, y0 + 1);
-    const fx = x - x0;
-    const fy = y - y0;
-    return (
-      gray[y0 * w + x0] * (1 - fx) * (1 - fy) +
-      gray[y0 * w + x1] * fx * (1 - fy) +
-      gray[y1 * w + x0] * (1 - fx) * fy +
-      gray[y1 * w + x1] * fx * fy
-    );
-  };
-  for (let oy = 0; oy < outH; oy++) {
-    for (let ox = 0; ox < outW; ox++) {
-      let acc = 0;
-      for (let sy = 0; sy < ss; sy++) {
-        for (let sx = 0; sx < ss; sx++) {
-          const u = u0 + (ox + (sx + 0.5) / ss) / scale;
-          const v = v0 + (oy + (sy + 0.5) / ss) / scale;
-          // inverse rotation: x = u*c - v*s, y = u*s + v*c
-          acc += sample(u * c - v * s, u * s + v * c);
-        }
-      }
-      data[oy * outW + ox] = acc / (ss * ss);
+  // inverse rotation: x = u*c - v*s, y = u*s + v*c; the parts with u are the same for every row
+  const uc = new Float64Array(outW * ss);
+  const us = new Float64Array(outW * ss);
+  for (let ox = 0, k = 0; ox < outW; ox++) {
+    for (let sx = 0; sx < ss; sx++, k++) {
+      const u = u0 + (ox + (sx + 0.5) / ss) / scale;
+      uc[k] = u * c;
+      us[k] = u * s;
     }
+  }
+  const data = new Float32Array(outW * outH);
+  const acc = new Float64Array(outW);
+  for (let oy = 0; oy < outH; oy++) {
+    acc.fill(0);
+    for (let sy = 0; sy < ss; sy++) {
+      const v = v0 + (oy + (sy + 0.5) / ss) / scale;
+      const vs = v * s;
+      const vc = v * c;
+      for (let ox = 0, k = 0; ox < outW; ox++) {
+        let sum = acc[ox];
+        for (let sx = 0; sx < ss; sx++, k++) {
+          // bilinear, edges repeated
+          let x = uc[k] - vs;
+          let y = us[k] + vc;
+          if (x < 0) x = 0;
+          else if (x > w - 1) x = w - 1;
+          if (y < 0) y = 0;
+          else if (y > h - 1) y = h - 1;
+          const x0 = x | 0;
+          const y0 = y | 0;
+          const fx = x - x0;
+          const fy = y - y0;
+          const i = y0 * w + x0;
+          const right = x0 < w - 1 ? 1 : 0;
+          const down = y0 < h - 1 ? w : 0;
+          sum +=
+            gray[i] * (1 - fx) * (1 - fy) +
+            gray[i + right] * fx * (1 - fy) +
+            gray[i + down] * (1 - fx) * fy +
+            gray[i + down + right] * fx * fy;
+        }
+        acc[ox] = sum;
+      }
+    }
+    for (let ox = 0; ox < outW; ox++) data[oy * outW + ox] = acc[ox] / (ss * ss);
   }
   const corners = [
     [u0, v0], [u1, v0], [u0, v1], [u1, v1],

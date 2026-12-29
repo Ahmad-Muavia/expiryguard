@@ -11,15 +11,16 @@ function loadImage(src) {
 
 /**
  * Prepare a photo for OCR:
- *  - upscale small images / close-ups (Tesseract reads small print better when larger);
- *    whole-product photos are kept at most 1600 px (product names are large; keeps OCR fast)
+ *  - enlarge small pictures (at most twice), shrink big ones: 1600 px on the long side. Tesseract
+ *    is mostly needed for the product name, which is large, and its time grows with the pixels
  *  - convert to grayscale
  *  - stretch contrast (auto-levels using the 1st–99th percentile)
  * Returns { dataUrl, scale } (scale = output px per input px, to map boxes back).
  */
 export async function enhanceForOcr(dataUrl) {
   const img = await loadImage(dataUrl);
-  const scale = img.width < 1200 ? Math.max(1, Math.min(2, 2400 / img.width)) : Math.min(1, 1600 / Math.max(img.width, img.height));
+  const side = Math.max(img.width, img.height);
+  const scale = side < 1200 ? Math.min(2, 1600 / side) : Math.min(1, 1600 / side);
   const w = Math.round(img.width * scale);
   const h = Math.round(img.height * scale);
 

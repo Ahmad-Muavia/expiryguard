@@ -9,98 +9,95 @@
  * the text is a standard height. Each crop then goes through the normal line detector + model.
  *
  * Method (at ~1000 px): morphological top-hat in both polarities (thin strokes and dots of any
- * text up to large headings, but not the edges of package graphics) → noise-adaptive threshold → horizontal dilation joins characters/dots into line
- * blobs → connected components → filters (size, ink density, shape) → one region per line.
+ * text up to large headings, but not the edges of package graphics) → noise-adaptive threshold →
+ * horizontal dilation joins characters/dots into line blobs → connected components → filters
+ * (size, ink density, shape) → merging of neighbouring blobs into regions. This is done twice, with
+ * a plain and a stricter threshold (see SHARE), and the second pass adds the lines the first missed.
  *
  * Pure JS, no DOM.
  */
-import { downscaleGray } from './dateCodeReader.js';
-import { filter2d, percentile } from './lineDetector.js';
+import { downscaleGray } from './imageTransforms.js';
+import { noiseLevel, quantiles, topHat } from './lineDetector.js';
+import { filter2d } from './windowFilter.js';
 
 const WORK_SIDE = 1000;
+// Strict threshold: print is at least this strong compared with the strongest stroke within NEAR
+// pixels. With the plain threshold alone, the texture of cardboard or cloth (much weaker than the
+// print, but above the noise) can tie all the lines of a label into one blob that is too big for
+// text, and every one of them is lost. With the strict one alone, faint print beside bold print is.
+const SHARE = 0.5;
+const NEAR = 12;
+const MAX_BLOBS = 300;
+export const DARK = 1; // dark print on a lighter ground
+export const LIGHT = 2;
 
-/**
- * Print map: morphological top-hat (closing - image for dark print, image - opening for
- * light print) with a window wider than text strokes. It responds to
- * strokes and dots up to ~2r px wide, but not to the soft or step edges of package graphics,
- * so text that touches a design element stays separate from it.
- */
-function printMap(gray, w, h, r, polarity) {
-  const dark = polarity === 'dark';
-  const bg = filter2d(filter2d(gray, w, h, r, dark), w, h, r, !dark); // closing (dark) / opening (light)
-  const out = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) out[i] = Math.max(0, dark ? bg[i] - gray[i] : gray[i] - bg[i]);
-  return out;
-}
-
-/** Binary dilation with a (2rx+1) x (2ry+1) rectangle, via running counts. */
-function dilate(bin, w, h, rx, ry) {
-  const tmp = new Uint8Array(w * h);
+/** Binary dilation with a (2rx+1) x 3 rectangle. */
+function dilate(bin, w, h, rx) {
+  const wide = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) {
-    const r = y * w;
-    let cnt = 0;
-    for (let x = 0; x <= Math.min(w - 1, rx); x++) cnt += bin[r + x];
+    const row = y * w;
+    let until = -1; // last column reached by the set pixels so far
+    for (let x = 0; x < Math.min(rx, w); x++) if (bin[row + x]) until = x + rx;
     for (let x = 0; x < w; x++) {
-      tmp[r + x] = cnt > 0 ? 1 : 0;
-      if (x + rx + 1 < w) cnt += bin[r + x + rx + 1];
-      if (x - rx >= 0) cnt -= bin[r + x - rx];
+      if (x + rx < w && bin[row + x + rx]) until = x + 2 * rx;
+      if (x <= until) wide[row + x] = 1;
     }
   }
   const out = new Uint8Array(w * h);
-  for (let x = 0; x < w; x++) {
-    let cnt = 0;
-    for (let y = 0; y <= Math.min(h - 1, ry); y++) cnt += tmp[y * w + x];
-    for (let y = 0; y < h; y++) {
-      out[y * w + x] = cnt > 0 ? 1 : 0;
-      if (y + ry + 1 < h) cnt += tmp[(y + ry + 1) * w + x];
-      if (y - ry >= 0) cnt -= tmp[(y - ry) * w + x];
-    }
-  }
+  for (let i = 0; i < w * h; i++) out[i] = wide[i] | (i >= w ? wide[i - w] : 0) | (i + w < w * h ? wide[i + w] : 0);
   return out;
 }
 
-/** Connected components (4-connected) → bounding boxes. */
+/**
+ * Connected components (4-connected) of a mask, in reading order: { x0, y0, x1, y1, n, runs }.
+ * Works on runs (stretches of set pixels in a row): a run joins the runs it touches in the row
+ * above. runs lists the component's stretches as [first pixel index, last + 1].
+ */
 function components(mask, w, h) {
-  const label = new Int32Array(w * h);
-  const out = [];
-  const stack = [];
-  let next = 0;
-  for (let i = 0; i < w * h; i++) {
-    if (!mask[i] || label[i]) continue;
-    next++;
-    label[i] = next;
-    stack.push(i);
-    let x0 = w, y0 = h, x1 = 0, y1 = 0, n = 0;
-    while (stack.length) {
-      const p = stack.pop();
-      const x = p % w;
-      const y = (p - x) / w;
-      n++;
-      if (x < x0) x0 = x;
-      if (x > x1) x1 = x;
-      if (y < y0) y0 = y;
-      if (y > y1) y1 = y;
-      if (x > 0 && mask[p - 1] && !label[p - 1]) { label[p - 1] = next; stack.push(p - 1); }
-      if (x < w - 1 && mask[p + 1] && !label[p + 1]) { label[p + 1] = next; stack.push(p + 1); }
-      if (y > 0 && mask[p - w] && !label[p - w]) { label[p - w] = next; stack.push(p - w); }
-      if (y < h - 1 && mask[p + w] && !label[p + w]) { label[p + w] = next; stack.push(p + w); }
-    }
-    out.push({ x0, y0, x1: x1 + 1, y1: y1 + 1, n });
-  }
-  out.label = label; // component k has label k + 1
-  return out;
-}
-
-function integral(bin, w, h) {
-  const I = new Float64Array((w + 1) * (h + 1));
+  const from = [];
+  const to = [];
+  const parent = [];
+  const find = (i) => {
+    while (parent[i] !== i) i = parent[i] = parent[parent[i]];
+    return i;
+  };
+  let above = 0; // runs of the row above: above .. first - 1
   for (let y = 0; y < h; y++) {
-    let row = 0;
-    for (let x = 0; x < w; x++) {
-      row += bin[y * w + x];
-      I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row;
+    const first = from.length;
+    const end = (y + 1) * w;
+    for (let i = y * w; i < end; i++) {
+      if (!mask[i]) continue;
+      const a = i;
+      while (i < end && mask[i]) i++;
+      const id = from.length;
+      from.push(a);
+      to.push(i);
+      parent.push(id);
+      while (above < first && to[above] + w <= a) above++;
+      for (let k = above; k < first && from[k] + w < i; k++) {
+        const p = find(k);
+        const q = find(id);
+        if (p < q) parent[q] = p;
+        else parent[p] = q;
+      }
     }
+    above = first;
   }
-  return (b) => I[b.y1 * (w + 1) + b.x1] - I[b.y0 * (w + 1) + b.x1] - I[b.y1 * (w + 1) + b.x0] + I[b.y0 * (w + 1) + b.x0];
+  const byRoot = new Map();
+  for (let k = 0; k < from.length; k++) {
+    const y = Math.floor(from[k] / w);
+    const x0 = from[k] - y * w;
+    const x1 = to[k] - y * w;
+    const root = find(k);
+    let c = byRoot.get(root);
+    if (!c) byRoot.set(root, (c = { x0, y0: y, x1, y1: y + 1, n: 0, runs: [] }));
+    c.x0 = Math.min(c.x0, x0);
+    c.x1 = Math.max(c.x1, x1);
+    c.y1 = y + 1;
+    c.n += x1 - x0;
+    c.runs.push([from[k], to[k]]);
+  }
+  return [...byRoot.values()];
 }
 
 /**
@@ -150,63 +147,134 @@ function textLineHeight(glyphs, w, b) {
   return Math.min(bh, bands[Math.floor(bands.length / 2)] + 2);
 }
 
-/** Line-shaped blobs of print in one polarity. */
+/** Line-shaped blobs of print in one polarity: [with the plain threshold, with the strict one]. */
 function lineBlobs(gray, w, h, polarity, maxH) {
-  const g = printMap(gray, w, h, 10, polarity);
+  // The window (21 px) is wider than text strokes: the map responds to strokes and dots, but not to
+  // the soft or step edges of package graphics, so text that touches a design element stays
+  // separate from it.
+  const g = topHat(gray, w, h, 10, polarity);
   const step = Math.max(1, Math.floor((w * h) / 150000));
-  const med = percentile(g, 0.5, step);
-  const dev = new Float32Array(Math.ceil(g.length / step));
-  for (let i = 0, k = 0; i < g.length; i += step, k++) dev[k] = Math.abs(g[i] - med);
-  const mad = percentile(dev, 0.5);
-  const thr = Math.max(14, med + 7 * mad);
-  const bin = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) bin[i] = g[i] > thr ? 1 : 0;
-  const inkIn = integral(bin, w, h);
-  // ink/background transitions along each row: text crosses many stroke edges per row,
-  // the outline of a panel or shape only two
-  const trans = new Uint8Array(w * h);
-  for (let y = 0; y < h; y++) for (let x = 1; x < w; x++) trans[y * w + x] = bin[y * w + x] !== bin[y * w + x - 1] ? 1 : 0;
-  const transIn = integral(trans, w, h);
+  const [med] = quantiles(g, [0.5], step);
+  const thr = Math.max(14, med + 7 * noiseLevel(g, step, med));
+  const strongest = filter2d(g, w, h, NEAR, true);
+  return [0, SHARE].map((share) => {
+    const bin = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) if (g[i] > thr && g[i] > share * strongest[i]) bin[i] = 1;
+    return blobsOf(bin, w, h, maxH, share > 0).map((b) => ({ ...b, polarity: polarity === 'dark' ? DARK : LIGHT }));
+  });
+}
 
+/** Blobs of a mask that look like a line of text: { x0, y0, x1, y1, h, glyph }. */
+function blobsOf(bin, w, h, maxH, strict) {
   // Character level: drop components that cannot be glyphs or dots - long thin outlines of
   // panels and shapes, big blurred edges, huge areas.
-  const chars = components(bin, w, h);
-  const keep = new Uint8Array(chars.length + 1);
-  chars.forEach((c, k) => {
+  const glyphs = new Uint8Array(w * h);
+  for (const c of components(bin, w, h)) {
     const cw = c.x1 - c.x0;
     const ch = c.y1 - c.y0;
     const big = Math.max(cw, ch);
-    if (ch > maxH || cw > 0.5 * w) return;
-    if (big > 12 && c.n / (cw * ch) < 0.06) return; // sparse outline
-    if (Math.min(cw, ch) <= 4 && big > 10 * Math.max(1, Math.min(cw, ch))) return; // straight edge / rule line
-    keep[k + 1] = 1;
-  });
-  const glyphs = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) glyphs[i] = keep[chars.label[i]];
+    if (ch > maxH || cw > 0.5 * w) continue;
+    if (big > 12 && c.n / (cw * ch) < 0.06) continue; // sparse outline
+    if (Math.min(cw, ch) <= 4 && big > 10 * Math.max(1, Math.min(cw, ch))) continue; // straight edge / rule line
+    for (const [a, b] of c.runs) glyphs.fill(1, a, b);
+  }
 
   // join characters/dots into line blobs; little vertical growth so stacked lines stay apart
-  const blobs = components(dilate(glyphs, w, h, 5, 1), w, h);
   const lines = [];
-  for (const b of blobs) {
-    const bw = b.x1 - b.x0;
-    const bh = b.y1 - b.y0;
+  for (const { x0, y0, x1, y1 } of components(dilate(glyphs, w, h, 5), w, h)) {
+    const bw = x1 - x0;
+    const bh = y1 - y0;
     if (bh < 5 || bw < 10 || bh > maxH) continue;
-    const dens = inkIn(b) / (bw * bh);
+    // ink, and ink/background transitions along each row: text crosses many stroke edges per
+    // row, the outline of a panel or shape only two
+    let ink = 0;
+    let edges = 0;
+    for (let y = y0; y < y1; y++) {
+      let last = x0 > 0 ? bin[y * w + x0 - 1] : bin[y * w];
+      for (let i = y * w + x0; i < y * w + x1; i++) {
+        ink += bin[i];
+        edges += bin[i] ^ last;
+        last = bin[i];
+      }
+    }
+    const dens = ink / (bw * bh);
     if (dens < 0.12 || dens > 0.85) continue; // outlines of shapes / solid patches
     // a lone glyph (e.g. the "M" / "E" label set apart from a bottle date) is kept only to be
     // attached to a line on the same row
     const glyph = bw < 1.2 * bh;
-    const perRow = transIn(b) / bh;
-    if (!glyph && perRow < Math.max(4, 0.6 * (bw / bh))) continue; // edges of panels/shapes, not text
-    lines.push({ ...b, h: textLineHeight(glyphs, w, b), dens, glyph });
+    if (!glyph && edges / bh < Math.max(4, 0.6 * (bw / bh))) continue; // edges of panels/shapes, not text
+    const b = { x0, y0, x1, y1 };
+    lines.push({ ...b, h: glyph && strict ? bh : textLineHeight(glyphs, w, b), glyph });
   }
   return lines;
 }
 
+const area = (b) => (b.x1 - b.x0) * (b.y1 - b.y0);
+const overlap = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0));
+const sameBox = (a, b) => overlap(a, b) > 0.6 * (area(a) + area(b) - overlap(a, b));
+
+/** The regions made of blobs that belong together; belong(a, b, h, gap): h = lower text height. */
+function merge(blobs, belong) {
+  const parent = blobs.map((_, i) => i);
+  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  for (let i = 0; i < blobs.length; i++) {
+    for (let j = i + 1; j < blobs.length; j++) {
+      const a = blobs[i];
+      const b = blobs[j];
+      const h = Math.min(a.h, b.h);
+      if (Math.max(a.h, b.h) > 1.8 * h) continue; // different text sizes
+      if (belong(a, b, h, Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1))) parent[find(i)] = find(j);
+    }
+  }
+  const groups = new Map();
+  blobs.forEach((b, i) => {
+    const r = find(i);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r).push(b);
+  });
+  return [...groups.values()].filter((bs) => bs.some((b) => !b.glyph)).map((bs) => ({
+    x0: Math.min(...bs.map((b) => b.x0)),
+    y0: Math.min(...bs.map((b) => b.y0)),
+    x1: Math.max(...bs.map((b) => b.x1)),
+    y1: Math.max(...bs.map((b) => b.y1)),
+    h: bs.map((b) => b.h).sort((p, q) => p - q)[Math.floor(bs.length / 2)],
+    polarity: bs.reduce((p, b) => p | b.polarity, 0),
+  }));
+}
+
+/** Plain threshold: blobs on the same row, up to two text heights apart. */
+function regionsOf(blobs) {
+  const most = blobs.length > MAX_BLOBS ? [...blobs].sort((a, b) => b.x1 - b.x0 - (a.x1 - a.x0)).slice(0, MAX_BLOBS) : blobs;
+  return merge(most, (a, b, h, gap) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0.6 * h && gap < 2 * h);
+}
+
+/**
+ * Strict threshold: only blobs that follow each other on one (possibly tilted) line are joined, so
+ * that closely printed lines stay apart. Text found in both polarities (the spaces between bold
+ * letters look like light print) is one blob.
+ */
+function rowsOf(blobs) {
+  const lines = [];
+  for (const b of [...blobs].sort((p, q) => area(q) - area(p)).slice(0, MAX_BLOBS)) {
+    const twin = lines.find((k) => sameBox(k, b));
+    if (twin) {
+      twin.polarity |= b.polarity;
+      twin.h = Math.max(twin.h, b.h);
+      twin.glyph &&= b.glyph;
+    } else lines.push(b);
+  }
+  return merge(lines, (a, b, h, gap) => {
+    const [low, high] = [a.y1 - a.y0, b.y1 - b.y0].sort((p, q) => p - q);
+    const dx = Math.abs(a.x0 + a.x1 - b.x0 - b.x1) / 2;
+    const dy = Math.abs(a.y0 + a.y1 - b.y0 - b.y1) / 2;
+    return gap <= 3 * h && gap >= -0.5 * h && high < 2 * low && dy < 0.3 * high + 0.08 * dx;
+  });
+}
+
 /**
  * Find text blocks.
- * @returns {{ regions: Array<{x0,y0,x1,y1,lineH}>, coverage }}  boxes in input pixels;
- *          lineH = text-line height in input pixels.
+ * @returns {{ regions: Array<{x0,y0,x1,y1,lineH,polarity}>, coverage }}  boxes in input pixels;
+ *          lineH = text-line height in input pixels; polarity = DARK, LIGHT or both (DARK | LIGHT).
  */
 export function findTextRegions(grayIn, wIn, hIn) {
   const f0 = Math.max(1, Math.max(wIn, hIn) / WORK_SIDE);
@@ -214,92 +282,23 @@ export function findTextRegions(grayIn, wIn, hIn) {
   const { gray, w, h } = img;
   const f = wIn / w;
   const maxH = 0.3 * h;
-  let lines = [...lineBlobs(gray, w, h, 'dark', maxH), ...lineBlobs(gray, w, h, 'light', maxH)];
-  if (lines.length > 300) lines = lines.sort((a, b) => b.x1 - b.x0 - (a.x1 - a.x0)).slice(0, 300);
-
-  // Each text line becomes one region. Pieces of the same line (words further apart than the
-  // dilation joins) and the same line found in both polarities are merged. Lines stacked above
-  // each other are NOT grouped: chaining across a busy package would rebuild one huge region.
-  const parent = lines.map((_, i) => i);
-  const find = (i) => (parent[i] === i ? i : (parent[i] = find(parent[i])));
-  for (let i = 0; i < lines.length; i++) {
-    for (let j = i + 1; j < lines.length; j++) {
-      const a = lines[i];
-      const b = lines[j];
-      const hmin = Math.min(a.h, b.h);
-      if (Math.max(a.h, b.h) > 1.8 * hmin) continue; // different text sizes
-      const vover = Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0);
-      const hgap = Math.max(a.x0, b.x0) - Math.min(a.x1, b.x1);
-      if (vover > 0.6 * hmin && hgap < 2 * hmin) parent[find(i)] = find(j);
-    }
-  }
-  // groups made only of lone glyphs are not text lines
-  const hasLine = new Set();
-  lines.forEach((l, i) => !l.glyph && hasLine.add(find(i)));
-  const groups = new Map();
-  lines.forEach((l, i) => {
-    const r = find(i);
-    if (!hasLine.has(r)) return;
-    if (!groups.has(r)) groups.set(r, []);
-    groups.get(r).push(l);
+  const dark = lineBlobs(gray, w, h, 'dark', maxH);
+  const light = lineBlobs(gray, w, h, 'light', maxH);
+  const rows = regionsOf([...dark[0], ...light[0]]);
+  // lines the plain threshold did not find: not the same box, nor a part of a line found whole
+  const known = (r, q) => sameBox(r, q) || (overlap(r, q) > 0.8 * area(r) && q.y1 - q.y0 < 1.6 * (r.y1 - r.y0));
+  rows.push(...rowsOf([...dark[1], ...light[1]]).filter((r) => !rows.some((q) => known(r, q))));
+  const regions = rows.map((r) => {
+    const m = Math.max(3, 0.35 * r.h);
+    return {
+      x0: Math.max(0, Math.floor((r.x0 - m) * f)),
+      y0: Math.max(0, Math.floor((r.y0 - m) * f)),
+      x1: Math.min(wIn, Math.ceil((r.x1 + m) * f)),
+      y1: Math.min(hIn, Math.ceil((r.y1 + m) * f)),
+      lineH: r.h * f,
+      polarity: r.polarity,
+    };
   });
-  const regions = [];
-  for (const ls of groups.values()) {
-    const hs = ls.map((l) => l.h).sort((a, b) => a - b);
-    const lineH = hs[Math.floor(hs.length / 2)];
-    const m = Math.max(3, 0.35 * lineH);
-    regions.push({
-      x0: Math.max(0, Math.floor((Math.min(...ls.map((l) => l.x0)) - m) * f)),
-      y0: Math.max(0, Math.floor((Math.min(...ls.map((l) => l.y0)) - m) * f)),
-      x1: Math.min(wIn, Math.ceil((Math.max(...ls.map((l) => l.x1)) + m) * f)),
-      y1: Math.min(hIn, Math.ceil((Math.max(...ls.map((l) => l.y1)) + m) * f)),
-      lineH: lineH * f,
-    });
-  }
-  let area = 0;
-  for (const r of regions) area += (r.x1 - r.x0) * (r.y1 - r.y0);
   regions.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
-  return { regions, coverage: area / (wIn * hIn) };
-}
-
-/**
- * Cut a box out of a gray image and resample it by `scale` (area-average when shrinking,
- * bilinear when enlarging).
- */
-export function cropScale(gray, w, h, box, scale) {
-  const bw = box.x1 - box.x0;
-  const bh = box.y1 - box.y0;
-  const ow = Math.max(1, Math.round(bw * scale));
-  const oh = Math.max(1, Math.round(bh * scale));
-  const out = new Float32Array(ow * oh);
-  if (scale < 1) {
-    for (let y = 0; y < oh; y++) {
-      const ya = box.y0 + Math.floor((y * bh) / oh);
-      const yb = Math.max(ya + 1, box.y0 + Math.floor(((y + 1) * bh) / oh));
-      for (let x = 0; x < ow; x++) {
-        const xa = box.x0 + Math.floor((x * bw) / ow);
-        const xb = Math.max(xa + 1, box.x0 + Math.floor(((x + 1) * bw) / ow));
-        let acc = 0;
-        for (let yy = ya; yy < yb; yy++) for (let xx = xa; xx < xb; xx++) acc += gray[yy * w + xx];
-        out[y * ow + x] = acc / ((yb - ya) * (xb - xa));
-      }
-    }
-  } else {
-    for (let y = 0; y < oh; y++) {
-      const sy = Math.min(h - 1, Math.max(0, box.y0 + (y + 0.5) / scale - 0.5));
-      const y0 = Math.floor(sy);
-      const y1 = Math.min(h - 1, y0 + 1);
-      const fy = sy - y0;
-      for (let x = 0; x < ow; x++) {
-        const sx = Math.min(w - 1, Math.max(0, box.x0 + (x + 0.5) / scale - 0.5));
-        const x0 = Math.floor(sx);
-        const x1 = Math.min(w - 1, x0 + 1);
-        const fx = sx - x0;
-        out[y * ow + x] =
-          gray[y0 * w + x0] * (1 - fx) * (1 - fy) + gray[y0 * w + x1] * fx * (1 - fy) +
-          gray[y1 * w + x0] * (1 - fx) * fy + gray[y1 * w + x1] * fx * fy;
-      }
-    }
-  }
-  return { gray: out, w: ow, h: oh };
+  return { regions, coverage: regions.reduce((n, r) => n + area(r), 0) / (wIn * hIn) };
 }

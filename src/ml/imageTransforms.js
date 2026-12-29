@@ -1,11 +1,79 @@
 /**
- * Grayscale image transforms for reading tilted or small text (pure JS, Node-testable).
+ * Grayscale image transforms: shrinking, cutting out, enlarging and turning (pure JS, no DOM).
  *
  * The line detector straightens only small tilts (a few degrees). A date code printed on a can
  * lid or photographed at an angle is often tilted 10-30 degrees, so the picture is turned before
  * reading; small pictures are enlarged first. Boxes found in the transformed picture are mapped
  * back to the original picture's coordinates.
  */
+
+/** Average the box of a picture down to ow x oh pixels. */
+function averageDown(gray, w, box, ow, oh) {
+  const bw = box.x1 - box.x0;
+  const bh = box.y1 - box.y0;
+  const from = new Int32Array(ow); // source columns of each output pixel
+  const to = new Int32Array(ow);
+  for (let x = 0; x < ow; x++) {
+    from[x] = Math.floor((x * bw) / ow);
+    to[x] = Math.max(from[x] + 1, Math.floor(((x + 1) * bw) / ow));
+  }
+  const out = new Float32Array(ow * oh);
+  const acc = new Float64Array(ow);
+  for (let y = 0; y < oh; y++) {
+    const ya = Math.floor((y * bh) / oh);
+    const yb = Math.max(ya + 1, Math.floor(((y + 1) * bh) / oh));
+    acc.fill(0);
+    for (let yy = ya; yy < yb; yy++) {
+      const row = (box.y0 + yy) * w + box.x0;
+      for (let x = 0; x < ow; x++) {
+        let a = acc[x];
+        for (let xx = from[x]; xx < to[x]; xx++) a += gray[row + xx];
+        acc[x] = a;
+      }
+    }
+    for (let x = 0; x < ow; x++) out[y * ow + x] = acc[x] / ((yb - ya) * (to[x] - from[x]));
+  }
+  return { gray: out, w: ow, h: oh };
+}
+
+/** Area-average downscale by a factor. */
+export function downscaleGray(gray, w, h, factor) {
+  return averageDown(gray, w, { x0: 0, y0: 0, x1: w, y1: h }, Math.max(1, Math.round(w / factor)), Math.max(1, Math.round(h / factor)));
+}
+
+/**
+ * Cut a box out of a gray image and resample it by `scale` (area-average when shrinking,
+ * bilinear when enlarging).
+ */
+export function cropScale(gray, w, h, box, scale) {
+  const ow = Math.max(1, Math.round((box.x1 - box.x0) * scale));
+  const oh = Math.max(1, Math.round((box.y1 - box.y0) * scale));
+  if (scale < 1) return averageDown(gray, w, box, ow, oh);
+  const left = new Int32Array(ow); // source column left of each output pixel, and how far past it
+  const fx = new Float64Array(ow);
+  for (let x = 0; x < ow; x++) {
+    const sx = Math.min(w - 1, Math.max(0, box.x0 + (x + 0.5) / scale - 0.5));
+    left[x] = Math.floor(sx);
+    fx[x] = sx - left[x];
+  }
+  const out = new Float32Array(ow * oh);
+  for (let y = 0; y < oh; y++) {
+    const sy = Math.min(h - 1, Math.max(0, box.y0 + (y + 0.5) / scale - 0.5));
+    const y0 = Math.floor(sy);
+    const fy = sy - y0;
+    const a = y0 * w;
+    const b = Math.min(h - 1, y0 + 1) * w;
+    for (let x = 0; x < ow; x++) {
+      const x0 = left[x];
+      const x1 = x0 < w - 1 ? x0 + 1 : x0;
+      const f = fx[x];
+      out[y * ow + x] =
+        gray[a + x0] * (1 - f) * (1 - fy) + gray[a + x1] * f * (1 - fy) +
+        gray[b + x0] * (1 - f) * fy + gray[b + x1] * f * fy;
+    }
+  }
+  return { gray: out, w: ow, h: oh };
+}
 
 function sample(gray, w, h, x, y) {
   // bilinear, edges repeated (no black corners that would look like print)
@@ -40,8 +108,9 @@ export function resizeGray(gray, w, h, f) {
  */
 export function rotateGray(gray, w, h, deg) {
   const t = (deg * Math.PI) / 180;
-  const c = Math.cos(t);
-  const s = Math.sin(t);
+  const exact = (v) => Math.round(v * 1e9) / 1e9; // cos 90 = 0, not 6e-17: quarter turns stay sharp
+  const c = exact(Math.cos(t));
+  const s = exact(Math.sin(t));
   const W = Math.ceil(Math.abs(w * c) + Math.abs(h * s));
   const H = Math.ceil(Math.abs(w * s) + Math.abs(h * c));
   const cx = w / 2;

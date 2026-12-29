@@ -58,6 +58,11 @@ function getWorker() {
   return workerPromise;
 }
 
+/** Load Tesseract in the background (when the Scan page opens), so the first photo need not wait. */
+export function warmUpOcr() {
+  return getWorker();
+}
+
 /** Flatten Tesseract's block → paragraph → line → word tree. */
 function extractLines(data) {
   const lines = [];
@@ -87,22 +92,15 @@ function extractLines(data) {
 
 /**
  * Run OCR on an image (data URL / canvas / blob).
- * onProgress receives { status, progress (0–1) }.
+ * onProgress receives { status, progress (0–1) }. psm: '3' = automatic layout.
  * Resolves to { text, confidence, lines }.
  */
-// Characters used in printed batch/date codes (dot-matrix mode)
-export const CODE_CHARS = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/.-: ';
-
-/**
- * options.psm: '3' automatic layout (default), '6' single block of text (short codes)
- * options.whitelist: restrict recognised characters (e.g. CODE_CHARS); '' = all
- */
-export async function recognizeImage(image, onProgress, { psm = '3', whitelist = '' } = {}) {
+export async function recognizeImage(image, onProgress, { psm = '3' } = {}) {
   progressListener = onProgress || null;
   try {
     onProgress?.({ status: 'Loading OCR engine…', progress: 0 });
     const worker = await getWorker();
-    await worker.setParameters({ tessedit_pageseg_mode: psm, tessedit_char_whitelist: whitelist });
+    await worker.setParameters({ tessedit_pageseg_mode: psm });
     const { data } = await worker.recognize(image, {}, { text: true, blocks: true });
     const lines = extractLines(data);
     return {

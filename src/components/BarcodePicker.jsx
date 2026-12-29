@@ -10,7 +10,7 @@ import { startCamera, stopStream, grabFrame } from '../services/cameraService.js
 export default function BarcodePicker({ value, onChange, onLookup, error, initialMessage = '', children }) {
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState(initialMessage);
+  const [message, setMessage] = useState(null); // null: nothing done here yet
   const videoRef = useRef(null);
 
   const lookup = useCallback(async (code) => {
@@ -86,7 +86,7 @@ export default function BarcodePicker({ value, onChange, onLookup, error, initia
         <button type="button" className="btn btn-secondary btn-sm" disabled={!value || busy} onClick={() => lookup(value)}>{busy ? 'Looking…' : 'Look up'}</button>
         <button type="button" className="btn btn-secondary btn-sm" disabled={scanning || busy} onClick={() => setScanning(true)}>Scan barcode</button>
       </div>
-      {message && <div className="hint" role="status">{message}</div>}
+      {(message ?? initialMessage) && <div className="hint" role="status">{message ?? initialMessage}</div>}
       {children}
       {error && <div className="error-text">{error}</div>}
     </div>

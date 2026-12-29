@@ -7,8 +7,9 @@
  * Pure JS (no DOM), usable in a Web Worker and in Node tests.
  */
 import { runModel, ctcDecode } from './convnet.js';
-import { detectLines, extractLine } from './lineDetector.js';
-import { findTextRegions, cropScale } from './textRegions.js';
+import { cropScale, downscaleGray } from './imageTransforms.js';
+import { detectionImage, detectLines, extractLine } from './lineDetector.js';
+import { DARK, LIGHT, findTextRegions } from './textRegions.js';
 import { parseOcrLines } from '../services/dateParser.js';
 
 const MAX_SIDE = 1600; // detection/extraction resolution cap
@@ -31,25 +32,6 @@ export function normalizeLine(data) {
   return out;
 }
 
-/** Area-average downscale of a grayscale image. */
-export function downscaleGray(gray, w, h, factor) {
-  const nw = Math.max(1, Math.round(w / factor));
-  const nh = Math.max(1, Math.round(h / factor));
-  const out = new Float32Array(nw * nh);
-  for (let y = 0; y < nh; y++) {
-    const ya = Math.floor((y * h) / nh);
-    const yb = Math.max(ya + 1, Math.floor(((y + 1) * h) / nh));
-    for (let x = 0; x < nw; x++) {
-      const xa = Math.floor((x * w) / nw);
-      const xb = Math.max(xa + 1, Math.floor(((x + 1) * w) / nw));
-      let acc = 0;
-      for (let yy = ya; yy < yb; yy++) for (let xx = xa; xx < xb; xx++) acc += gray[yy * w + xx];
-      out[y * nw + x] = acc / ((yb - ya) * (xb - xa));
-    }
-  }
-  return { gray: out, w: nw, h: nh };
-}
-
 /**
  * CTC sometimes emits a wide punctuation mark twice ("26--01--2018"). Printed codes do not
  * contain doubled separators, so adjacent identical separators are merged into one.
@@ -68,15 +50,10 @@ function mergeRepeatedSeparators(chars) {
   return out;
 }
 
-/** Recognise one already-cropped line image (Float32 gray, height = 32) with the JS engine. */
-export function recognizeLineImage(model, data, width) {
-  const out = runModel(model, normalizeLine(data), width);
-  return mergeRepeatedSeparators(ctcDecode(model, out));
-}
-
 /**
- * Same with any engine: engine = { spec, infer(input, width) => Promise<{probs, T, K}> }
- * (ortEngine.createOrtRunner, or the JS engine wrapped by jsEngine()).
+ * Recognise one already-cropped line image (Float32 gray, height = 32) with an engine:
+ * { spec, infer(input, width) => Promise<{probs, T, K}> } (ortEngine.createOrtRunner, or the
+ * JS engine wrapped by jsEngine()).
  */
 export async function recognizeLine(engine, data, width) {
   const out = await engine.infer(normalizeLine(data), width);
@@ -115,50 +92,45 @@ function charsToWords(chars, ext, toOrig, ds) {
     return {
       text: wd.chars.map((c) => c.char).join(''),
       confidence: Math.round(100 * Math.min(...wd.chars.map((c) => c.prob))),
+      charConfidence: wd.chars.map((c) => Math.round(100 * c.prob)),
       bbox,
     };
   });
 }
 
 /**
- * Step 1 – find the text lines and cut them out (cheap; no neural network).
+ * Step 1 – find the text lines of one polarity and cut them out (cheap; no neural network).
+ * @param img  { gray, w, h, factor, small } from planCandidates()
  * Returns a plan: { det, toOrig, items: [{ ln, ext }] } where ext.data/ext.width is the
  * 32-px line image to recognise.
  */
-export function planLines(gray, w, h, inputHeight = 32, polarity = 'auto') {
-  let factor = Math.max(1, Math.max(w, h) / MAX_SIDE);
-  let img = { gray, w, h };
-  if (factor > 1) img = downscaleGray(gray, w, h, factor);
-  factor = w / img.w;
+function planLines(img, inputHeight, polarity) {
   const toOrig = (b) => ({
-    x0: Math.round(b.x0 * factor),
-    y0: Math.round(b.y0 * factor),
-    x1: Math.round(b.x1 * factor),
-    y1: Math.round(b.y1 * factor),
+    x0: Math.round(b.x0 * img.factor),
+    y0: Math.round(b.y0 * img.factor),
+    x1: Math.round(b.x1 * img.factor),
+    y1: Math.round(b.y1 * img.factor),
   });
-  const det = detectLines(img.gray, img.w, img.h, { polarity });
+  const cutOut = (angle, lines) => lines
+    .map((ln) => ({ ln, ext: extractLine(img.gray, img.w, img.h, angle, ln, inputHeight) }))
+    .filter((it) => it.ext.width >= 12);
+  const det = detectLines(img.small, polarity);
   // keep the strongest lines if there are too many (e.g. a whole package photo)
   let cand = det.lines;
   if (cand.length > MAX_LINES) {
     cand = [...cand].sort((a, b) => b.mass - a.mass).slice(0, MAX_LINES).sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0);
   }
-  const items = cand
-    .map((ln) => ({ ln, ext: extractLine(img.gray, img.w, img.h, det.angle, ln, inputHeight) }))
-    .filter((it) => it.ext.width >= 12);
-  const plan = { det, toOrig, items };
+  const plan = { det, toOrig, items: cutOut(det.angle, cand) };
   // a nearby deskew angle that separates more lines (see detectFromPoints): planned as well
   if (det.alt) {
-    const altDet = { ...det.alt, polarity: det.polarity };
-    const altItems = altDet.lines.slice(0, MAX_LINES)
-      .map((ln) => ({ ln, ext: extractLine(img.gray, img.w, img.h, altDet.angle, ln, inputHeight) }))
-      .filter((it) => it.ext.width >= 12);
-    if (altItems.length) plan.alt = { det: altDet, toOrig, items: altItems };
+    const items = cutOut(det.alt.angle, det.alt.lines.slice(0, MAX_LINES));
+    if (items.length) plan.alt = { det: det.alt, toOrig, items };
   }
   return plan;
 }
 
 /**
- * Step 3 – combine per-line recognition results (chars from recognizeLineImage, same order
+ * Step 3 – combine per-line recognition results (chars from recognizeLine, same order
  * as plan.items) into OCR lines with words, boxes and confidences.
  */
 export function assembleLines(spec, plan, charsPerItem) {
@@ -215,11 +187,17 @@ export function assembleLines(spec, plan, charsPerItem) {
  * Whether print is dark-on-light or light-on-dark cannot be decided reliably from pixels
  * alone for dotted print (the gaps between dots look as "thin" as the dots). So lines are
  * planned for both polarities; if both find the same lines only one plan is kept, otherwise
- * both are recognised and the model's confidence decides (see pickBest).
+ * both are recognised and the model's confidence decides (see pickBest). In a text region that was
+ * found in one polarity only, the other one is not tried (see textRegions.js).
  */
-export function planCandidates(gray, w, h, inputHeight = 32) {
-  const dark = planLines(gray, w, h, inputHeight, 'dark');
-  const light = planLines(gray, w, h, inputHeight, 'light');
+export function planCandidates(gray, w, h, inputHeight = 32, polarity = DARK | LIGHT) {
+  const factor = Math.max(w, h) / MAX_SIDE;
+  const img = factor > 1 ? downscaleGray(gray, w, h, factor) : { gray, w, h };
+  img.factor = w / img.w;
+  img.small = detectionImage(img.gray, img.w, img.h);
+  const none = { items: [] };
+  const dark = polarity & DARK ? planLines(img, inputHeight, 'dark') : none;
+  const light = polarity & LIGHT ? planLines(img, inputHeight, 'light') : none;
   const boxes = (p) => p.items.filter((it) => it.ln.role !== 'whole').map((it) => it.ext.box);
   const iou = (a, b) => {
     const ix = Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0));
@@ -262,42 +240,46 @@ function regionScale(lineH) {
  * two readings yields more dates.
  *
  * Returns { groups: [{ plans, box, scale }], regions } – recognise every plans[].items[].ext.
+ * onGroup(group, index) is called as soon as a group is planned, so that reading can start.
  */
-export function planImage(gray, w, h, inputHeight = 32, { mode = 'auto' } = {}) {
+export function planImage(gray, w, h, inputHeight = 32, { mode = 'auto', onGroup } = {}) {
   const groups = [];
+  const add = (group) => {
+    groups.push(group);
+    onGroup?.(group, groups.length - 1);
+  };
   const { regions } = mode === 'whole' ? { regions: [] } : findTextRegions(gray, w, h);
   // close-up: little text, a strip or small picture, or large text (a cropped / close photo)
   const hs = regions.map((r) => r.lineH).sort((a, b) => a - b);
   const medianLineH = hs.length ? hs[Math.floor(hs.length / 2)] : 0;
   const strip = Math.max(w, h) > 2.3 * Math.min(w, h); // a crop around a code line
   const closeUp = mode === 'whole' || regions.length <= 4 || strip || Math.max(w, h) <= 1100 || medianLineH >= 0.1 * Math.min(w, h);
-  if (closeUp) groups.push({ plans: planCandidates(gray, w, h, inputHeight), box: { x0: 0, y0: 0 }, scale: 1, whole: true });
+  if (closeUp) add({ plans: planCandidates(gray, w, h, inputHeight), box: { x0: 0, y0: 0 }, scale: 1, whole: true });
   if (mode !== 'whole') {
     for (const r of regions) {
       const scales = [regionScale(r.lineH)];
       // The line height of a block of several closely printed, slightly turned lines is easily
       // overestimated (they blur into one band): a 4-line inkjet block on a milk carton measured
-      // 85 px for 30 px text and was shrunk until unreadable. A region that would be shrunk but is
-      // clearly several lines tall is also read at its own size; overlapping lines from the two
-      // readings are de-duplicated by the model's confidence (finishLines).
-      if (scales[0] < 1 && r.y1 - r.y0 > 2.2 * r.lineH) scales.push(1);
+      // 85 px for 30 px text and was shrunk until unreadable. A region that would be shrunk is
+      // therefore also read at its own size; overlapping lines from the two readings are
+      // de-duplicated by the model's confidence (finishLines).
+      if (scales[0] < 1) scales.push(1);
       for (const scale of scales) {
         const crop = cropScale(gray, w, h, r, scale);
         if (crop.w < 12 || crop.h < 8) continue;
-        const plans = planCandidates(crop.gray, crop.w, crop.h, inputHeight);
-        if (plans.some((p) => p.items.length)) groups.push({ plans, box: r, scale });
+        const plans = planCandidates(crop.gray, crop.w, crop.h, inputHeight, r.polarity);
+        if (plans.some((p) => p.items.length)) add({ plans, box: r, scale });
       }
     }
   }
   return { groups, regions };
 }
 
-/** Every line image that has to be recognised, in a flat list: [{ g, p, i, ext }]. */
-export function planJobs(planned) {
-  const jobs = [];
-  planned.groups.forEach((grp, g) => grp.plans.forEach((plan, p) => plan.items.forEach((it, i) => jobs.push({ g, p, i, ext: it.ext }))));
-  return jobs;
-}
+/** Every line image of a group that has to be recognised, in a flat list: [{ g, p, i, ext }]. */
+export const groupJobs = (group, g) => group.plans.flatMap((plan, p) => plan.items.map((it, i) => ({ g, p, i, ext: it.ext })));
+
+/** ... of all groups */
+export const planJobs = (planned) => planned.groups.flatMap(groupJobs);
 
 const iouSmall = (a, b) => {
   const ix = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0);

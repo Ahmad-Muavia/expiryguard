@@ -1,5 +1,9 @@
-import { BarcodeDetector } from 'barcode-detector/pure';
+import { BarcodeDetector, prepareZXingModule } from 'barcode-detector/pure';
+import engineUrl from 'zxing-wasm/reader/zxing_reader.wasm?url';
 import { guessCategory } from './catalogue.js';
+
+// The engine is served by the app itself; by default the package fetches it from the internet.
+prepareZXingModule({ overrides: { locateFile: () => engineUrl } });
 
 let detector = null;
 
@@ -19,6 +23,9 @@ async function getDetector() {
   }
   return detector;
 }
+
+/** Loads the engine in advance, so that the first picture need not wait for it. */
+export const warmUpBarcode = () => prepareZXingModule({ fireImmediately: true });
 
 /**
  * Detect a barcode from a canvas element.

@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { startCamera, stopStream, listCameras, captureSharpestFrame, grabFrame } from '../services/cameraService.js';
 import { grayFromImageData, warmUpModel } from '../services/dateCodeService.js';
-import { scanFrame } from '../services/scanPipeline.js';
+import { startLiveReader } from '../services/scanPipeline.js';
 import { createLiveDetector } from '../services/liveDetector.js';
-import { detectBarcode, lookupBarcode, barcodeSupported } from '../services/barcodeService.js';
+import { detectBarcode, detectBarcodeFromDataUrl, lookupBarcode, barcodeSupported } from '../services/barcodeService.js';
 
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+const BARCODE_SIDE = 1280; // enough for barcodes, and quick
+
+/** The canvas itself, or a copy with at most `side` pixels on the long side. */
+function shrink(canvas, side) {
+  const f = side / Math.max(canvas.width, canvas.height);
+  if (f >= 1) return canvas;
+  const small = document.createElement('canvas');
+  small.width = Math.round(canvas.width * f);
+  small.height = Math.round(canvas.height * f);
+  small.getContext('2d', { willReadFrequently: true }).drawImage(canvas, 0, 0, small.width, small.height);
+  return small;
+}
+
+const grayOf = (canvas) => grayFromImageData(canvas.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, canvas.width, canvas.height));
 
 /**
  * Live webcam view.
@@ -102,6 +116,32 @@ export default function CameraScanner({ onLookup = lookupBarcode, onCapture, aut
     barcodeRef.current = null;
     setBarcodeInfo(null);
     const detector = createLiveDetector();
+    const readFrame = startLiveReader();
+    let shown = null; // the reading on screen, and the picture it was made from
+    let picture = null;
+    let searching = false; // for a barcode
+    let codeBox = null; // where it was seen, and in which picture
+
+    // Runs beside the date reading and never holds it up.
+    const lookForBarcode = async (canvas) => {
+      searching = true;
+      const small = shrink(canvas, BARCODE_SIDE);
+      const found = await detectBarcode(small).catch(() => null);
+      searching = false;
+      if (!found || stop) return;
+      barcodeRef.current = found;
+      setBarcodeInfo({ rawValue: found.rawValue, product: null, looking: true });
+      if (found.boundingBox) {
+        const { x, y, width, height } = found.boundingBox;
+        const f = canvas.width / small.width;
+        codeBox = { canvas, x0: f * x, y0: f * y, x1: f * (x + width), y1: f * (y + height), barcode: true };
+      }
+      const product = await lookupRef.current(found.rawValue);
+      if (stop) return;
+      barcodeRef.current = { ...found, product };
+      setBarcodeInfo({ rawValue: found.rawValue, product, looking: false });
+    };
+
     (async () => {
       try {
         await warmUpModel();
@@ -123,44 +163,12 @@ export default function CameraScanner({ onLookup = lookupBarcode, onCapture, aut
           await pause(200);
           continue;
         }
-        // Downscale for faster live inference (720px long side is enough for the model)
-        const maxLive = 720;
-        const longSide = Math.max(canvas.width, canvas.height);
-        if (longSide > maxLive) {
-          const scale = maxLive / longSide;
-          const sw = Math.round(canvas.width * scale);
-          const sh = Math.round(canvas.height * scale);
-          const small = document.createElement('canvas');
-          small.width = sw;
-          small.height = sh;
-          small.getContext('2d').drawImage(canvas, 0, 0, sw, sh);
-          canvas = small;
-        }
-        const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
-        const frame = grayFromImageData(imgData);
-
-        // Run barcode detection and date detection in parallel
-        const [barcodeResult, res] = await Promise.all([
-          !barcodeRef.current ? detectBarcode(canvas).catch((e) => { console.warn('barcode err', e); return null; }) : Promise.resolve(null),
-          scanFrame(frame).catch((err) => {
-            console.error('Live scan failed', err);
-            return null;
-          }),
-        ]);
+        if (!barcodeRef.current && !searching) lookForBarcode(canvas);
+        const res = await readFrame(grayOf(canvas)).catch((err) => {
+          console.error('Live scan failed', err);
+          return null;
+        });
         if (stop) break;
-
-        // Handle barcode detection
-        if (barcodeResult && !barcodeRef.current) {
-          barcodeRef.current = barcodeResult;
-          setBarcodeInfo({ rawValue: barcodeResult.rawValue, product: null, looking: true });
-          lookupRef.current(barcodeResult.rawValue).then((product) => {
-            if (!stop) {
-              barcodeRef.current = { ...barcodeResult, product };
-              setBarcodeInfo({ rawValue: barcodeResult.rawValue, product, looking: false });
-            }
-          });
-        }
 
         if (!res) {
           setLive({ state: 'error', message: 'Live scan failed. You can still use “Capture now”.' });
@@ -168,22 +176,21 @@ export default function CameraScanner({ onLookup = lookupBarcode, onCapture, aut
           continue;
         }
 
+        if (res.result !== shown) picture = canvas;
+        shown = res.result;
         const squash = (s) => (s || '').replace(/\s+/g, '');
         const dateLines = new Set(res.parsed.candidates.map((c) => squash(c.lineText)));
-        const boxes = res.result.lines.map((l) => ({ ...l.bbox, date: dateLines.has(squash(l.text)) }));
-        // Add barcode bounding box to overlay
-        if (barcodeResult?.boundingBox) {
-          const bb = barcodeResult.boundingBox;
-          boxes.push({ x0: bb.x, y0: bb.y, x1: bb.x + bb.width, y1: bb.y + bb.height, barcode: true });
-        }
+        const lines = [...res.result.lines, ...(res.result.zoom?.lines || [])];
+        const boxes = lines.map((l) => ({ ...l.bbox, date: dateLines.has(squash(l.text)) }));
+        if (codeBox?.canvas === canvas) boxes.push(codeBox);
         setOverlay({ w: canvas.width, h: canvas.height, boxes });
 
-        const verdict = detector.push(res.parsed);
+        const verdict = detector.push(res.parsed, res.again);
         setLive(verdict);
         if (verdict.state === 'ready') {
-          finish(canvas.toDataURL('image/jpeg', 0.95), {
+          finish(picture.toDataURL('image/jpeg', 0.95), {
             source: 'auto',
-            live: res,
+            live: res.result,
             barcode: barcodeRef.current || null,
           });
           break;
@@ -202,11 +209,7 @@ export default function CameraScanner({ onLookup = lookupBarcode, onCapture, aut
     try {
       const dataUrl = await captureSharpestFrame(videoRef.current, null);
       // If auto-detect didn't find a barcode, try on the captured frame
-      let bc = barcodeRef.current || null;
-      if (!bc) {
-        const { detectBarcodeFromDataUrl: detect } = await import('../services/barcodeService.js');
-        bc = await detect(dataUrl).catch(() => null);
-      }
+      const bc = barcodeRef.current || (await detectBarcodeFromDataUrl(dataUrl).catch(() => null));
       finish(dataUrl, { source: 'manual', barcode: bc });
     } catch (err) {
       setError(err.message);

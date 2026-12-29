@@ -33,6 +33,7 @@ export const LABEL_TYPES = {
 };
 
 export const LOW_CONFIDENCE_THRESHOLD = 65;
+export const MAX_LIFE = 8; // years between manufacture and expiry of a real product
 
 const MONTHS = {
   JAN: 1, JANUARY: 1, FEB: 2, FEBRUARY: 2, MAR: 3, MARCH: 3, APR: 4, APRIL: 4,
@@ -56,8 +57,8 @@ const SINGLE_LETTER_DATE_AHEAD = String.raw
 
 const LABEL_PATTERNS = [
   {
-    type: 'bb',
-    re: /BEST\s*BEFORE(?:\s*END)?|BEST\s*IF\s*USED\s*BY|BEST\s*BY|(?<![A-Z])B\.?\s?B\.?\s?E?(?![A-Z])/g,
+    type: 'bb', // (not the end of a code: "MC1BB")
+    re: /BEST\s*BEFORE(?:\s*END)?|BEST\s*IF\s*USED\s*BY|BEST\s*BY|(?<![A-Z]|[A-Z]\d)B\.?\s?B\.?\s?E?(?![A-Z])/g,
   },
   {
     type: 'exp',
@@ -72,9 +73,9 @@ const LABEL_PATTERNS = [
     re: /PACKED(?:\s*ON)?|PACKAGING\s*DATE|PACKING\s*DATE|(?<![A-Z])PKD(?![A-Z])|(?<![A-Z])PKG\.?\s*DATE|PACK\s*DATE/g,
   },
   // Single-letter codes used on bottles/cans ("M 17/06/26", "E 16/12/27", "P 01/02/26", "E 27-APR-2025").
-  // Only accepted when a date follows immediately.
-  { type: 'mfg', re: new RegExp(`(?<![A-Z0-9])M(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
-  { type: 'exp', re: new RegExp(`(?<![A-Z0-9])E(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  // Only accepted when a date follows immediately, and not as the end of "B.E0915" (a batch number).
+  { type: 'mfg', re: new RegExp(`(?<![A-Z0-9]|[A-Z]\\.)M(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  { type: 'exp', re: new RegExp(`(?<![A-Z0-9]|[A-Z]\\.)E(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
   // (not the P of "M.R.P. 12.30")
   { type: 'pkd', re: new RegExp(`(?<![A-Z0-9])(?<!R\\.?\\s?)P(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
   // GS1 codes on medicine packs, with or without a letter: "M(11) 07-26", "E(17) 07-28"
@@ -86,7 +87,7 @@ const LABEL_PATTERNS = [
   // MFG / EXP with one misread letter ("MF9: 10/25", "E4P-10/2028", "E%P:09/28"): only right
   // before a date
   { type: 'mfg', re: new RegExp(`(?<![A-Z0-9])M[FE][GDS03569C](?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
-  { type: 'exp', re: new RegExp(`(?<![A-Z0-9])(?:E(?:[%4XKY][FPRB]P?|P|\\s?XP|%PT)|E?XPP?)(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  { type: 'exp', re: new RegExp(`(?<![A-Z0-9])(?:E(?:[:.]?\\s?[%4XKY][FPRB]P?|[PF]|\\s?XP|%PT)|E?XPP?)(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
 ];
 
 // ---------------------------------------------------------------------------
@@ -161,7 +162,7 @@ function fixLabelDash(text) {
  * The colon after a label read as a 1: "EXP109/28" is EXP:09/28 (there is no month 109).
  */
 function fixLabelColon(text) {
-  return text.replace(/((?:XPP?|E[%4]P|EP|M[FE][G9]))1(?=(?:0[1-9]|1[0-2])[/.\-]\d{2}(?!\d))/g, '$1:');
+  return text.replace(/(XPP?|(?<![A-Z0-9])(?:E(?:[:.]?\s?[%4XKY])?[FPRB]P?|M[FE][GDS03569C]))1(?=(?:0[1-9]|1[0-2])[/.\-]\d{2}(?!\d))/g, '$1:');
 }
 
 export function normalizeLine(text) {
@@ -558,6 +559,12 @@ function unionBox(words) {
   };
 }
 const centerX = (b) => (b.x0 + b.x1) / 2;
+/** Of labels above or below a date, the one printed in the same column (null if none is). */
+function labelInColumn(labels, date) {
+  const gap = (l) => Math.max(l.box.x0, date.x0) - Math.min(l.box.x1, date.x1);
+  const off = (l) => Math.abs(centerX(l.box) - centerX(date));
+  return labels.filter((l) => gap(l) < 0.5 * (date.x1 - date.x0)).sort((a, b) => off(a) - off(b))[0] || null;
+}
 
 // ---------------------------------------------------------------------------
 // Line preparation
@@ -577,7 +584,7 @@ export function prepareLines(ocrLines) {
         let pos = 0;
         mapped = words.map((w) => {
           const t = w.text.trim();
-          const item = { text: t, confidence: w.confidence ?? null, bbox: w.bbox || null, start: pos, end: pos + t.length };
+          const item = { text: t, confidence: w.confidence ?? null, chars: w.charConfidence?.length === t.length ? w.charConfidence : null, bbox: w.bbox || null, start: pos, end: pos + t.length };
           pos += t.length + 1;
           return item;
         });
@@ -653,12 +660,13 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         labelSource = 'same line';
       }
 
-      // (b) label immediately after the date, e.g. "12/06/2026 EXP" (rare)
+      // (b) label immediately after the date, e.g. "12/06/2026 EXP" (rare). Not if digits follow the
+      //     label: in "10/25 EXP:09/2" it belongs to the next date, which could not be read.
       if (!label) {
         const after = labels.find(
           (l) => l.start >= d.end && l.start - d.end <= 2 && !dates.some((o) => o.start >= d.end && o.start < l.start)
         );
-        if (after && !dates.some((o) => o.start >= after.end)) {
+        if (after && !dates.some((o) => o.start >= after.end) && !/^[^A-Z\d]{0,3}\d/i.test(line.norm.slice(after.end))) {
           label = after;
           labelSource = 'same line';
         }
@@ -700,13 +708,12 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
                 }
               }
             }
-            if (!label && dBox && withBoxes.every((l) => l.box)) {
-              label = withBoxes.sort(
-                (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
-              )[0];
-              labelSource = 'line above (aligned by position)';
+            const placed = dBox && withBoxes.every((l) => l.box);
+            if (!label && placed) {
+              label = labelInColumn(withBoxes, dBox);
+              if (label) labelSource = 'line above (aligned by position)';
             }
-            if (!label) {
+            if (!label && !placed) {
               const k = dates.indexOf(d);
               if (free[k]) {
                 label = free[k];
@@ -740,10 +747,8 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
           const dBox = unionBox(wordsInRange(line, d.start, d.end));
           const withBoxes = free.map((l) => ({ ...l, box: unionBox(wordsInRange(nextLine, l.start, l.end)) }));
           if (dBox && withBoxes.every((l) => l.box)) {
-            label = withBoxes.sort(
-              (a, b) => Math.abs(centerX(a.box) - centerX(dBox)) - Math.abs(centerX(b.box) - centerX(dBox))
-            )[0];
-            labelSource = 'line below (aligned by position)';
+            label = labelInColumn(withBoxes, dBox);
+            if (label) labelSource = 'line below (aligned by position)';
           } else if (free.length === allDates.length) {
             const k = allDates.indexOf(d);
             if (k >= 0 && free[k]) {
@@ -768,6 +773,9 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
       const wholeLine = !!d.wholeLineOk && line.norm.trim() === d.raw;
       const short = keepShort && d.kind === 'numeric-my-short';
       if (d.requiresLabel && !label && !wholeLine && !short) return;
+      // digits joined to other letters or digits are a part of a code ("0116P30", "BF0J15:2.26")
+      const inCode = /[A-Z\d]\S*$/.test(line.norm.slice(0, d.start)) || /^\S*[A-Z\d]/.test(line.norm.slice(d.end));
+      if (d.requiresLabel && inCode && labelSource !== 'same line') return;
       if (d.sameLineLabel && labelSource !== 'same line') {
         const columnLayout = labelSource && (labelSource.includes('column order') || labelSource.includes('row order') || labelSource.includes('aligned'));
         if (columnLayout) { /* column association is reliable enough */ }
@@ -777,7 +785,11 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
 
       // ---- Confidence ----------------------------------------------------
       const words = wordsInRange(line, d.start, d.end);
-      const confs = words.map((w) => w.confidence).filter((c) => typeof c === 'number');
+      // After its label only the date's own characters count, where they are known: in "E4P:09/28"
+      // the label is smudged, not the date.
+      const own = labelSource === 'same line' && label.end <= d.start;
+      const confs = words.map((w) => (own && w.chars ? Math.min(...w.chars.slice(Math.max(0, d.start - w.start), d.end - w.start)) : w.confidence))
+        .filter((c) => typeof c === 'number');
       const confidence = confs.length ? Math.round(Math.min(...confs)) : null;
 
       const notes = [];
@@ -789,6 +801,9 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
       if (corrected) {
         notes.push(`OCR read "${original.trim()}"; corrected to "${correctedText.trim()}". Please check this against the product.`);
       }
+      // "1.12.26" at the start of a line may be the rest of "31.12.26"
+      const cutOff = /^\d\s?[/.\-]/.test(correctedText.trim()) && !line.norm.slice(0, d.start).trim();
+      if (cutOff) notes.push('The first digit may be missing. Please check this against the product.');
 
       candidates.push({
         id: `d${nextId++}`,
@@ -805,10 +820,11 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         numericOrder: d.numericOrder || null,
         bbox: unionBox(words),
         yearAssumed: !!d.yearAssumed,
+        cutOff,
         selected: d.ambiguous ? null : 0,
         resolvedBy: null,
         confidence,
-        lowConfidence: corrected || (confidence !== null && confidence < LOW_CONFIDENCE_THRESHOLD),
+        lowConfidence: corrected || cutOff || (confidence !== null && confidence < LOW_CONFIDENCE_THRESHOLD),
         notes,
       });
     });
@@ -872,6 +888,17 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
     }
   }
 
+  // Pass 2c: "E10/25 EXP:09/28": a product has one expiry date. A lone "E" before an earlier date on
+  // the same line is what is left of a label such as "MFG" that was only read in part.
+  for (const c of candidates) {
+    const same = candidates.filter((o) => o !== c && o.lineIndex === c.lineIndex && o.labelSource === 'same line');
+    if (c.labelText !== 'E' || same.some((o) => o.label === 'mfg')) continue;
+    if (!same.some((o) => o.label === 'exp' && o.labelText !== 'E' && olderOf(c, o) === c)) continue;
+    c.label = 'mfg';
+    c.lowConfidence = true;
+    c.notes.push('Its label was read as "E", but the expiry date follows on the same line. Please check this against the product.');
+  }
+
   // Pass 3: choose one candidate per field type
   const fields = { mfg: null, exp: null, bb: null, pkd: null };
   for (const type of Object.keys(fields)) {
@@ -897,7 +924,8 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
     c.notes.push(why);
     if (!fields[type]) fields[type] = c.id;
   };
-  const unlabeled = candidates.filter((c) => !c.label);
+  // (a date that is probably cut off, with nothing to say what it is, is left for the user to choose)
+  const unlabeled = candidates.filter((c) => !c.label && !c.cutOff);
   const startId = fields.mfg || fields.pkd;
   const endId = fields.exp || fields.bb;
   if (unlabeled.length === 2 && !startId && !endId) {
@@ -990,6 +1018,13 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         }
       }
     }
+  }
+
+  // Too many years between the two dates: a poorly read manufacturing date ("0915", from a batch
+  // number) is not taken over, but can still be chosen.
+  if (startC?.lowConfidence && startC.selected !== null && endC && endC.selected !== null) {
+    const year = (c) => +c.interpretations[c.selected].value.slice(0, 4);
+    if (year(endC) - year(startC) > MAX_LIFE) for (const t of ['mfg', 'pkd']) if (fields[t] === startC.id) fields[t] = null;
   }
 
   // Pass 4b: warn when the manufacturing date is after the expiry date (conflict, no swap)

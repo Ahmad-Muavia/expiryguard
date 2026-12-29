@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ProductForm from './ProductForm.jsx';
 import { LABEL_TYPES } from '../services/dateParser.js';
 import { formatDate } from '../utils/dateUtils.js';
@@ -26,9 +26,11 @@ function filledFrom(p) {
  * Review screen after OCR: shows detected dates, lets the user resolve ambiguity,
  * assign dates to fields, edit everything, and finally save.
  * barcode / found: the barcode seen while scanning and the product it belongs to (or null)
+ * pending: the dates are certain, but the product name and the barcode are still being read; what is
+ * found later fills only fields that the user has not touched
  * products: all saved batches, to recognise the product; lastSaved: { id, at, units } of the previous scan
  */
-export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving, barcode = '', found = null, onLookup, products = [], lastSaved = null }) {
+export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving, pending = false, barcode = '', found = null, onLookup, products = [], lastSaved = null }) {
   const [candidates, setCandidates] = useState(() => parsed.candidates.map((c) => ({ ...c })));
 
   // Which candidate currently feeds each form field
@@ -41,14 +43,14 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
   const [values, setValues] = useState(() => {
     const byId = (id) => parsed.candidates.find((c) => c.id === id);
     return {
-      name: found?.name || parsed.productNameGuess || '',
+      name: found?.name || (pending ? '' : parsed.productNameGuess) || '',
       quantity: 1,
       cartons: 1,
       barcode,
       cartonBarcode: '',
       unitsPerCarton: '',
       batchNo: '',
-      category: found?.category || guessCategory(found?.name || parsed.productNameGuess),
+      category: found?.category || guessCategory(found?.name || (pending ? '' : parsed.productNameGuess)),
       unitCost: found?.unitCost ?? '',
       ...(found?.unitsPerCarton !== undefined ? filledFrom(found) : {}),
       mfgDate: valueOf(byId(parsed.fields.mfg)),
@@ -57,12 +59,17 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
     };
   });
 
+  const touched = useRef(new Set()); // form fields the user has set
+
   // The barcode says exactly which product it is, so its name replaces one read from the picture.
   const lookup = useCallback(async (code) => {
     const p = await onLookup(code);
     if (p?.unitsPerCarton !== undefined) setValues((v) => ({ ...v, ...filledFrom(p) }));
     else if (p?.name) setValues((v) => ({ ...v, name: p.name, category: p.category || guessCategory(p.name) || v.category }));
-    if (p?.name) setNameFrom('barcode');
+    if (p?.name) {
+      touched.current.add('name');
+      setNameFrom('barcode');
+    }
     return !!p?.name;
   }, [onLookup]);
 
@@ -80,14 +87,43 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
   const [compact, setCompact] = useState(() => found?.unitsPerCarton !== undefined);
 
   const linkTo = (group) => {
+    touched.current.add('name');
     setValues((v) => ({ ...v, ...filledFrom(detailsOf(group, v.barcode)) }));
     setNameFrom('user');
     setCompact(true);
   };
 
+  const wasPending = useRef(pending);
+  useEffect(() => {
+    if (pending || !wasPending.current) return;
+    wasPending.current = false;
+    const free = (key) => !touched.current.has(key);
+    const product = touched.current.has('barcode') || touched.current.has('name') ? null : found;
+    const byId = (id) => parsed.candidates.find((c) => c.id === id);
+    const later = {
+      ...(barcode && free('barcode') ? { barcode } : {}),
+      ...(free('name') ? { name: product?.name || parsed.productNameGuess || '' } : {}),
+      ...(product?.unitsPerCarton !== undefined ? filledFrom(product) : {}),
+    };
+    if (later.name && !later.category) later.category = product?.category || guessCategory(later.name);
+    if (product?.unitCost !== undefined) later.unitCost = product.unitCost;
+    for (const key of touched.current) delete later[key];
+    const counts = ['cartons', 'unitsPerCarton', 'quantity']; // they belong together
+    if (counts.some((key) => !free(key))) for (const key of counts) delete later[key];
+    // dates that only the second reading has
+    const fill = Object.entries(FIELD_FOR_TYPE).filter(([type, field]) => free(field) && !assigned[field] && !values[field] && parsed.fields[type]);
+    for (const [type, field] of fill) later[field] = valueOf(byId(parsed.fields[type]));
+    setCandidates((list) => [...list, ...parsed.candidates.filter((c) => !list.some((k) => k.id === c.id)).map((c) => ({ ...c }))]);
+    setAssigned((a) => ({ ...a, ...Object.fromEntries(fill.map(([type, field]) => [field, parsed.fields[type]])) }));
+    setValues((v) => ({ ...v, ...later }));
+    if (product) setNameFrom('barcode');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending]);
+
   const cById = (id) => candidates.find((c) => c.id === id);
 
   const handleFieldChange = (key, val) => {
+    touched.current.add(key);
     setValues((v) => ({ ...v, [key]: val, ...(key === 'name' && !categoryTouched && !v.category ? { category: guessCategory(val) } : {}) }));
     if (key === 'name') setNameFrom('user');
     if (key === 'category') setCategoryTouched(true);
@@ -104,6 +140,7 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
   };
 
   const assignTo = (cid, field) => {
+    for (const f of Object.keys(assigned)) if (f === field || assigned[f] === cid) touched.current.add(f);
     setAssigned((a) => {
       const next = { ...a };
       // a candidate feeds at most one field
@@ -205,9 +242,9 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
               onChange={(v) => handleFieldChange('barcode', v)}
               onLookup={lookup}
               error={errors.barcode}
-              initialMessage={barcode ? (found ? `Recognised by its barcode (${found.source}).` : 'New barcode. Type the name once; it is remembered for next time.') : ''}
+              initialMessage={barcode && !pending ? (found ? `Recognised by its barcode (${found.source}).` : 'New barcode. Type the name once; it is remembered for next time.') : ''}
             >
-              {!known && !ask && linkable.length > 0 && (code ? !matchProduct(products, { barcode: code, name: '' }) : !values.name) && (
+              {!pending && !known && !ask && linkable.length > 0 && (code ? !matchProduct(products, { barcode: code, name: '' }) : !values.name) && (
                 <select
                   aria-label="This barcode or pack belongs to a product you already have" value=""
                   onChange={(e) => { const g = linkable[Number(e.target.value)]; if (g) linkTo(g); }}
@@ -227,11 +264,13 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
           busy={saving}
           onCancel={onCancel}
           blockingError={blockingError}
-          nameSuggestions={parsed.productNameSuggestions || []}
+          nameSuggestions={pending ? [] : parsed.productNameSuggestions || []}
           hints={{
             category: !categoryTouched && !found && !plan.group && values.category && values.category === guessCategory(values.name) ? 'Suggested from the name. Check it once; it is remembered.' : '',
             name: found
               ? ''
+              : pending
+              ? 'Still reading the product name. Check the dates in the meantime.'
               : parsed.productNameGuess
               ? (parsed.productNameSuggestions || []).length > 1
                 ? 'Filled in from the largest text on the pack. Click another suggestion or edit it if wrong.'

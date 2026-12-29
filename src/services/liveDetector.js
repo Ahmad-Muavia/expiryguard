@@ -2,7 +2,8 @@
  * Decides, from successive live camera reads, when a date has really been found.
  *
  * A single read can be wrong (motion blur, half the code in view), so a date counts only when
- * two consecutive reads agree on it (same label, same possible values). Then:
+ * two consecutive reads agree on it (same label, same possible values), or when liveReader.js has
+ * found it again at its place. Then:
  *  - an expiry / best-before date (or manufacturing + expiry together) → ready at once;
  *  - only another date (e.g. manufacturing, or an unlabelled date) → wait a few more reads for
  *    the expiry date to come into view, then go ahead with what was found.
@@ -34,15 +35,12 @@ export function createLiveDetector({ confirmReads = 2, waitReads = 3 } = {}) {
       readsSinceFirst = 0;
     },
     /**
+     * @param again  the expiry date was found a second time (see liveReader.js)
      * @returns {{ state: 'searching'|'checking'|'waiting'|'ready', seen: string[], confirmed: string[], message: string }}
      */
-    push(parsed) {
+    push(parsed, again = false) {
       const cur = keysOf(parsed);
-      if (confirmReads <= 1) {
-        for (const [k, c] of cur) confirmed.set(k, c);
-      } else {
-        for (const [k, c] of cur) if (prev.has(k)) confirmed.set(k, c);
-      }
+      for (const [k, c] of cur) if (again || confirmReads <= 1 || prev.has(k)) confirmed.set(k, c);
       prev = cur;
       const seen = [...cur.values()].map(describe);
       const conf = [...confirmed.values()];

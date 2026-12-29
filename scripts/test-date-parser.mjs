@@ -435,5 +435,31 @@ check('...except when zooming in, without a role', (() => {
   return c.length === 1;
 })());
 
+// What the reader makes of small print, faint print and batch numbers
+console.log('Codes that only look like dates, smudged labels, labels in columns');
+const none = (text) => check(`${JSON.stringify(text)}: no date`, parseText(text).candidates.length === 0, parseText(text).fields);
+none('EXP\nBR6/29:99');
+none('EXP.:\n0116P30 BE');
+none('EXP\nBF0J15:2.26');
+none('MC1BB 0116');
+check('"B.E0915" is a batch number, not an expiry date', field(parseText('B.E0915'), 'exp') === null);
+both('Mf9: 10/25 E4F109/28', '2025-10', '2028-09'); // the colon read as a 1
+both('E10/25 E: 4P109/28', '2025-10', '2028-09'); // what is left of "MFG:" is not an expiry label
+both('E10/25 EXP:09/28', '2025-10', '2028-09');
+both('Mf9: 10/25 EF:09/28', '2025-10', '2028-09');
+{
+  const at = (text, x, y, charConfidence) => ({ text, words: [{ text, confidence: 90, bbox: { x0: x, y0: y, x1: x + 20 * text.length, y1: y + 30 }, ...(charConfidence && { charConfidence }) }] });
+  const get = (lines, type) => field(parseOcrLines(lines), type);
+  check('a label far to the side of a date is not its label', !parseOcrLines([at('EXP:', 0, 0), at('10/25', 700, 60)]).candidates.length);
+  check('...one in the same column is', get([at('EXP:', 700, 0), at('10/28', 690, 40)], 'exp') === '2028-10');
+  const smudged = parseOcrLines([at('E4P:09/28', 0, 0, [95, 30, 60, 90, 98, 99, 97, 98, 99])]).candidates[0];
+  check('a smudged label does not make the date uncertain', smudged.confidence === 97 && !smudged.lowConfidence, smudged);
+  const cut = parseOcrLines([at('1.12.26', 0, 0)]);
+  check('"1.12.26" may be the rest of 31.12.26: not taken as the expiry date', !cut.fields.exp && cut.candidates[0].lowConfidence, cut.fields);
+  const old = { text: 'MFG 0915', words: [{ text: 'MFG', confidence: 90 }, { text: '0915', confidence: 40 }] };
+  const life = parseOcrLines([old, { text: 'EXP:31.12.26', words: [{ text: 'EXP:31.12.26', confidence: 95 }] }]);
+  check('a doubtful manufacturing date 11 years before the expiry date is not taken', !life.fields.mfg && field(life, 'exp') === '2026-12-31', life.fields);
+}
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
 process.exit(failures ? 1 : 0);

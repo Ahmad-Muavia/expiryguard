@@ -1,5 +1,5 @@
 /**
- * Fast inference for DateCodeNet with ONNX Runtime Web (WebAssembly + SIMD), ~6x faster than
+ * Fast inference for DateCodeNet with ONNX Runtime Web (WebAssembly + SIMD), ~12x faster than
  * the plain-JavaScript engine in convnet.js. Both compute the same network (the test suite
  * checks they agree); convnet.js stays as the fallback if WebAssembly is unavailable.
  *

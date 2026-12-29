@@ -102,14 +102,14 @@ SECTIONS = [
     ("3. Text recognition (OCR) engines",
      "Two engines read text from the picture; in Auto mode both run and their results are combined.",
      [
-         ("DateCodeNet (our own model)", "A small convolutional neural network (about 740,000 parameters, 3 MB) "
-          "trained for this project, using CTC decoding.",
+         ("DateCodeNet (our own model)", "A small convolutional neural network (about 740,000 parameters, 0.8 MB "
+          "with 8-bit weights) trained for this project, using CTC decoding.",
           "Reads date codes, including dot-matrix and inkjet print that normal OCR cannot read, in the formats "
           "used on products in Pakistan. It also reads the product name and other text on the pack."),
          ("ONNX Runtime Web", "Microsoft's open-source engine for running neural networks, compiled to "
           "WebAssembly (with SIMD).",
-          "Runs DateCodeNet inside the browser, about 6x faster than plain JavaScript. This speed is what makes "
-          "live auto-detect possible (about 1 to 1.5 s per camera frame). Its files are served locally from <i>public/ort</i>."),
+          "Runs DateCodeNet inside the browser, about 12x faster than plain JavaScript. This speed is what makes "
+          "live auto-detect possible. Its files are served locally from <i>public/ort</i>."),
          ("Plain-JavaScript engine (our own, convnet.js)", "A small hand-written neural-network engine "
           "(matrix multiplication, convolutions).",
           "Backup: if ONNX Runtime cannot start, the same model runs here with identical results, just slower. "
@@ -131,6 +131,9 @@ SECTIONS = [
          ("Date-code reader (dateCodeReader.js)", "Glue between the image steps and the model.",
           "Plans the work, sends lines to the model, removes duplicate readings and puts the text in reading order with "
           "positions."),
+         ("Zoom reader (zoomRead.js)", "Looks closer at small date codes.",
+          "When the first reading gives no certain expiry date, small overlapping windows around the label are enlarged "
+          "and read one by one, and vote. Used for photos and for the live camera."),
          ("Date parser (dateParser.js)", "Rules for recognising dates and their labels.",
           "Finds MFG/EXP/Best Before/Packed dates in many formats. It never guesses DD/MM vs MM/DD without "
           "evidence, never invents a day, and flags low-confidence readings."),
@@ -138,7 +141,7 @@ SECTIONS = [
           "Picks the largest text, ignores packaging text (ingredients, price, address), joins two-line names, fixes "
           "look-alike characters, combines both engines and recognises products you saved before."),
          ("Live detector (liveDetector.js)", "Decides when a live reading can be trusted.",
-          "Confirms a date when two camera frames in a row agree, waits briefly for the expiry date, then moves "
+          "Confirms a date when it is read twice in a row, waits briefly for the expiry date, then moves "
           "automatically to the review page."),
          ("Result combiner (combineResults.js)", "Merges the two OCR engines' results.",
           "Takes dates from the stronger result, fills in dates it missed from the other engine, and builds the "
@@ -160,8 +163,8 @@ SECTIONS = [
          ("Windows fonts", "Fonts installed on the laptop.",
           "Supply many typefaces for the synthetic text, next to a hand-made 5x7 dot-matrix printer font."),
          ("ONNX, onnxscript, onnxruntime", "Tools for the ONNX model exchange format.",
-          "Export the trained PyTorch model to <i>datecode.onnx</i> for the browser and check that its output matches "
-          "PyTorch."),
+          "Export the trained PyTorch model for the browser, check that its output matches PyTorch, and store its "
+          "weights as 8-bit numbers: a quarter of the size, faster, and as accurate as before."),
      ]),
     ("6. Testing and development tools",
      "How the project was checked to work.",
@@ -171,7 +174,7 @@ SECTIONS = [
           "and runs the test scripts."),
          ("Test scripts (npm test)", "Automated checks written for the project.",
           "Date-parser tests (Pakistani formats, ambiguity rules), scan-logic tests (names, live detection, "
-          "merging), and model tests: both engines must match PyTorch, and minimum accuracy is required on "
+          "merging), and model tests: both engines must read the same text as PyTorch, and minimum accuracy is required on "
           "held-out test photos and the real bottle photo."),
          ("compare:engines", "Comparison script.",
           "Measures Tesseract vs the trained model vs Auto on dates and product names."),
@@ -252,7 +255,7 @@ story += [
     Paragraph("Everything is free, open source or built into the browser, and runs offline on the laptop, as the "
               "project requires (no paid APIs, no login).", bullet, bulletText="•"),
     Paragraph("A custom model was needed because normal OCR (Tesseract) cannot read dot-matrix date codes. On the "
-              "test photos it found 15-25% of dates; the trained model found 86-90%.", bullet, bulletText="•"),
+              "test photos it found 12-30% of dates; the trained model found 87-89%.", bullet, bulletText="•"),
     Paragraph("ONNX Runtime Web and Web Workers make the model fast enough to scan live camera frames, so the date "
               "is detected automatically without pressing a button.", bullet, bulletText="•"),
     Paragraph("Every detected value is shown for the user to confirm before saving, so OCR mistakes are not "

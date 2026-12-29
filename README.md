@@ -23,9 +23,9 @@ Both run the same code from `main`, so the pages and the dashboard are the same.
     (WebAssembly).
   - **Tesseract.js** for normal printed text.
 
-  In *Auto* mode both engines run in parallel. Dates come from the stronger result, and fields it
-  missed are filled in from the other engine. The product name is suggested from the text read by
-  both, and names of products you saved before are recognised.
+  In *Auto* mode both engines run in parallel. The trained model is much faster and normally reads
+  the dates, which are shown as soon as they are certain. Tesseract mainly helps with the product
+  name and fills in dates the model missed. Names of products you saved before are recognised.
 
 ## 1. Requirements
 
@@ -47,7 +47,7 @@ Other commands:
 ```bash
 npm run build        # production build into dist/
 npm run preview      # serve the production build
-npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
+npm test             # all tests below (the model test takes ~6 min with the generated test sets, see section 8)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
 npm run test:stock     # same product or not, deliveries, sales over batches, category analysis
 npm run test:inventory # dashboard numbers, CSV export, stock actions
@@ -60,9 +60,10 @@ npm run compare:engines  # Tesseract vs trained model vs Auto (dates and product
 
 Everything runs offline. `npm install` copies the Tesseract worker, WASM engine and English
 language data (~11 MB) into `public/tesseract/`, and the ONNX Runtime WebAssembly files (~15 MB)
-into `public/ort/`. If the Tesseract files are missing, Tesseract.js downloads them from its CDN
-on the first scan instead. If ONNX Runtime cannot start, the model runs on its built-in
-JavaScript engine (same results, about 6x slower).
+into `public/ort/`. The barcode reader's engine is part of the build. If the Tesseract files are
+missing, Tesseract.js downloads them from its CDN on the first scan instead. If ONNX Runtime cannot
+start, the model runs on its built-in JavaScript engine (same results, much slower). Only looking up
+an unknown barcode in Open Food Facts needs the internet.
 
 ## 3. Allowing camera access
 
@@ -81,8 +82,8 @@ JavaScript engine (same results, about 6x slower).
    the camera, then turn it slowly. Text the model sees is outlined; lines containing a date turn
    green, and the status line says what was read ("Reading EXP 16/12/27… hold still").
 3. When the same date has been read on two frames in a row, the app **continues automatically**. If
-   only a manufacturing date is visible, it waits a few frames for the expiry date first. The
-   picture is then read in full (both engines, product name and dates) in a few seconds.
+   only a manufacturing date is visible, it waits a few frames for the expiry date first. The review
+   page opens with these dates, and the product name follows a moment later.
    - **Capture now** takes the picture immediately; untick *Auto-detect* to scan only manually.
    - **Upload Image** reads a saved photo (JPG/PNG/WebP) the same way.
 4. Review: the form at the top is already filled in.
@@ -176,7 +177,8 @@ src/
   pages/        Home, Scan, Products, Analysis, Alerts
   services/     cameraService (getUserMedia), ocrService (Tesseract.js), dateCodeService (model in
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
-                zoomRead (enlarges small date codes),
+                zoomRead (enlarges small date codes), robustRead (other angles),
+                liveReader (reads the camera pictures one after another),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
                 storageService (SQL Server or localStorage), sqlServerClient,
@@ -185,16 +187,18 @@ src/
                 reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),
+                windowFilter.js (their heaviest step, in WebAssembly), imageTransforms.js,
                 dateCodeReader.js (regions -> lines -> model -> words with boxes),
                 ortEngine.js (ONNX Runtime inference), convnet.js (plain-JS inference, fallback),
                 dateCode.worker.js (Web Worker)
 server/         sqlServerPlugin (local API of npm run dev), sqlServer (the queries)
 database/       sqlserver-schema.sql (run by the app on first use)
-public/models/datecode/   trained model: datecode.onnx (ONNX Runtime) + model.json/weights.bin (JS engine)
+public/models/datecode/   trained model: datecode.onnx (8-bit, for ONNX Runtime) + model.json/weights.bin
+                (32-bit, for the JS engine)
 scripts/        copy-tesseract-assets.mjs (postinstall: Tesseract + ONNX Runtime files),
                 test-date-parser.mjs, test-scan-logic.mjs, test-datecode-model.mjs, compare-engines.mjs
 training/       Python: synthetic data generator, model, training, evaluation, export (JS + ONNX),
-                test-set generators (close-ups, whole-product photos)
+                8-bit version (quantize_onnx.py), test-set generators (close-ups, whole-product photos)
 ```
 
 ## 7. Troubleshooting
@@ -208,14 +212,14 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 
 **OCR**
 - *"The date-code model files are missing"*: `public/models/datecode/` must contain `datecode.onnx`,
-  `model.json` and `weights.bin` (they are part of the project; re-export them with
-  `training/export_onnx.py` / `training/export.py` if deleted).
+  `model.json` and `weights.bin` (they are part of the project; get them back from Git if deleted).
 - *Small date codes on a photo of the whole pack*: when no clear expiry date is read, the app enlarges
-  the area around the code and reads it again (a few seconds longer). Holding the camera closer and
-  straight still gives the best result.
-- *Sideways or upside-down photos*: an uploaded or captured photo in which no date is found is read
-  again turned by ±10°, ±20°, ±30°, then 90°, −90° and 180°. The live camera only tries the small
-  tilts, so hold the pack upright in front of the webcam.
+  the area around the code and reads it again, in photos and with the live camera. Holding the pack
+  closer and straight still gives the best result.
+- *Sideways or upside-down photos*: if nothing clearly read in a photo looks like a date or its label,
+  it is turned by 90°, −90° or 180° until something does, and then read like any other. Print tilted by
+  up to 30° is tried as well. The live camera only tries the small tilts, so hold the pack upright in
+  front of the webcam.
 - *The date is never outlined in green*: the date code is too small, blurred or reflecting light.
   Bring the side with the code a little closer (laptop webcams have fixed focus, so not closer than
   ~25 cm), tilt it to remove glare, and hold still for a moment. Very small print (< 2 mm) may not be
@@ -269,9 +273,11 @@ generated (`training/synth.py`, `training/textgen.py`):
 
 ### Model
 
-A fully convolutional CTC line recogniser (`training/model.py`, about 0.74 M parameters, 3 MB):
+A fully convolutional CTC line recogniser (`training/model.py`, about 0.74 M parameters):
 32-px-high line image → 9 convolution layers → one character distribution per 2 pixel columns
-→ CTC decoding. Text lines are found first by classical image processing
+→ CTC decoding. The browser uses a version with 8-bit weights (`training/quantize_onnx.py`): 0.8 MB
+instead of 3 MB and about 1.6x faster, with the same accuracy (character error 4.9% on dotted and
+1.8% on solid print, before and after). Text lines are found first by classical image processing
 (`src/ml/lineDetector.js`, top-hat ink map + deskew + projection profile). When two lines may
 be printed very close together, both "one line" and "two lines" are recognised and the model's
 confidence decides.
@@ -287,7 +293,8 @@ a person does when cropping:
    strokes and dots, but not to the soft or straight edges of package graphics, so a date code
    touching a coloured shape is still found.
 2. **Clean up.** A noise-adaptive threshold is applied, and edge-like components are dropped (long,
-   thin or sparse ones). Characters are then joined into line blobs.
+   thin or sparse ones). Characters are then joined into line blobs. A second pass with a stricter
+   threshold adds the lines that the texture of cardboard or cloth had tied together.
 3. **Make regions.** Each text line becomes a region. A single label letter set apart from its date
    (the `M` / `E` on bottles) is attached to its line. When two lines touch, the real line height
    is measured from the row profile.
@@ -298,13 +305,25 @@ a person does when cropping:
    closely printed lines both survive. Lines are put in reading order.
 
 For a close-up (little text, a strip-shaped crop, or large text), the picture is also read as a
-whole, as before, and the reading with more dates is kept. The model runs in four Web Workers with
-ONNX Runtime Web: about 6x faster than the plain-JavaScript engine, and about 1 to 1.5 s for a
-1280x720 camera frame.
+whole, and the reading with more dates is kept. The model runs in four Web Workers with ONNX Runtime
+Web; three of them already read lines while the first is still searching for more.
 
-The **live auto-detect** runs this on camera frames, one after another. A date is confirmed when two
-consecutive frames give the same reading (`src/services/liveDetector.js`). The confirmed frame is
-then read by both engines. The **product name** comes from the largest text on the pack
+**Zoom.** On a photo of a whole pack the date code is often only 15 to 25 px high. If the first
+reading gives no certain expiry date, `src/services/zoomRead.js` does what a person does and looks
+closer: small overlapping windows around the place where a label or something date-like was seen are
+enlarged and read one by one, and vote. It stops as soon as more windows would not change the result.
+For dates stamped across small print, thin strokes are removed first.
+
+**Live auto-detect** (`src/services/liveReader.js`) reads camera pictures one after another in the
+same way, zoom included. Once a date was seen, the next pictures are first read only at its place,
+which is quick. The same reading twice confirms it (`src/services/liveDetector.js`); a date in the
+past could be the manufacturing date, so its expiry label has to be read twice as well.
+
+**Sideways photos.** In the wrong position the model reads only nonsense, with low confidence. So if
+nothing clearly read looks like a date or its label, the photo is read turned by quarter turns until
+something does, and the whole analysis continues the right way up (`src/services/robustRead.js`).
+
+The **product name** comes from the largest text on the pack
 (`src/services/productName.js`):
 - packaging text (ingredients, net weight, price, address, storage advice) is pushed down;
 - two stacked lines of similar size are joined;
@@ -321,7 +340,8 @@ py train.py --steps 4000 --out runs/v1        # stopped at step 1250 (checkpoint
 py train.py --init runs/v1/last.pt --steps 3000 --lr 1.5e-3 --out runs/v2   # fine-tune, ~2.5 h on CPU
 py evaluate.py runs/v2/best.pt                       # held-out synthetic lines (unseen seeds)
 py export.py runs/v2/best.pt ../public/models/datecode
-py export_onnx.py runs/v2/best.pt ../public/models/datecode/datecode.onnx   # for ONNX Runtime Web
+py export_onnx.py runs/v2/best.pt datecode_float.onnx                        # 32-bit ONNX model
+py quantize_onnx.py datecode_float.onnx ../public/models/datecode/datecode.onnx   # 8-bit, used by the app
 py make_testset.py                                   # held-out close-ups of date codes
 py make_fullscenes.py                                # held-out whole-product photos
 cd .. && npm run test:model && npm run compare:engines
@@ -354,27 +374,44 @@ about 4.5 hours on a laptop CPU. Final validation character error rate: 4.3%.
 parser, scored against the true dates. "Usable" = the correct date is selected, or offered for the
 user to choose when DD/MM vs MM/DD cannot be decided from the label.
 
-| Test set | Tesseract | Trained model | Auto (both, as in the app) |
+| Test set | Tesseract | Trained model | Auto (both) |
 |---|---|---|---|
 | Real bottle photo + simulated webcam capture of it (4 dates) | 0% | **100%** | **100%** |
 | Same two images inverted (light print on dark) | – | **100%** | – |
-| 200 close-ups of date codes (372 dates) | 25.3% | 86.3% | 86.6% |
-| 75 whole-product photos (141 dates) | 15.6% | 89.4% | **90.1%** |
-| – of these: 40 with dot-matrix codes | | 92.0% | |
+| 200 close-ups of date codes (376 dates) | 30.3% | 88.8% | **89.4%** |
+| 75 whole-product photos (141 dates) | 12.1% | **86.5%** | **86.5%** |
+| – of these: 40 with dot-matrix codes | | 91.9% | |
 | – of these: 15 with the real bottle code pasted on | | 90.0% | |
-| – the 75 shrunk to a 1280x720 webcam frame | | 83.7% | |
-| **Product name** on the 75 whole-product photos (full name exactly right) | 40.0% | 77.3% | 77.3% |
+| – the 75 shrunk to a 1280x720 webcam frame | | 87.9% | |
+| **Product name** on the 75 whole-product photos (full name exactly right) | 41.3% | 85.3% | 81.3% |
 
-Before whole-photo reading existed, the trained model read only 41% of the dot-matrix dates and 33%
+In an early version without whole-photo reading, the trained model read only 41% of the dot-matrix dates and 33%
 of the real-code dates in the same whole-product photos, against 81–100% on crops. That was the
 "works when I crop it, not on the full picture" problem.
 
-Both inference engines reproduce PyTorch exactly (max. probability difference 5×10⁻⁷). In Chrome on
-this laptop, a live camera frame is read in about 1 to 1.5 s. In the browser end-to-end tests (fake
-webcam showing a whole package), the date was confirmed after about 4 s, and the review page with
-name and dates appeared about 6 s after the camera started.
-Note: in `compare:engines` Tesseract ran without the app's "enhance" pre-processing.
+The plain-JavaScript engine reproduces PyTorch exactly (max. probability difference 5×10⁻⁷). The
+8-bit model used by ONNX Runtime Web reads the same text with the same error rates.
+Note: in `compare:engines` Tesseract runs without the app's "enhance" pre-processing, and the closer
+look (zoom) is not included.
 
+**Photos of real packs.** Five photos of real packs (medicine boxes, food, a bottle) were used to
+develop the zoom; they are not in the repository. The results below show what works on them. They are
+not an independent test.
+
+| | Dates read |
+|---|---|
+| 45 versions of them (straight, tilted, dimmed, blurred, larger, smaller, webcam size) | 44 of 45 expiry dates, 79 of 81 dates in total, none wrong |
+| The same photos lying sideways or upside down (60 pictures) | 59 of 60 expiry dates, 106 of 108 dates in total, none wrong |
+
+**Speed** in Edge on this laptop (i7-1355U), until the dates are on screen. The previous version
+and this one read the same pictures in turns, because the speed of a laptop varies:
+
+| | Before | Now |
+|---|---|---|
+| The five photos | 1.9 to 11.1 s, on average 4.0 s | 0.8 to 2.8 s, on average 1.6 s |
+| A photo lying sideways or upside down | nothing found after 10 to 14 s | 2.2 to 3.9 s |
+| A photo without any date | 8.9 s | 6.8 s |
+| Live camera (simulated webcam video of the five packs, 1280x720) | nothing found within 14 s | 1.4 to 3.3 s; the hardest one 8 to 9 s |
 
 ### Limitations
 
@@ -383,6 +420,7 @@ Note: in `compare:engines` Tesseract ran without the app's "enhance" pre-process
   fail. **Always check the dates before saving**: the app never saves without your confirmation.
 - The whole-product test photos are synthetic too (only the pasted bottle code is real). The
   numbers above show the method works; they are not a measurement on real shelves.
+- The live camera was tested with simulated webcam videos of real packs, not with a real webcam.
 - The product name is a suggestion: stylised logos, names printed in Urdu, or a name smaller than
   other text on the pack will need typing (once; the next scan of the same product suggests the
   saved name).
