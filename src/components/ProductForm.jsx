@@ -4,7 +4,7 @@ import { validateProduct } from '../utils/validators.js';
 
 /**
  * Controlled product form used both for confirming a scan and for editing.
- * values: { name, mfgDate, expiryDate, bestBeforeDate }
+ * values: { name, quantity, mfgDate, expiryDate, bestBeforeDate }
  * nameSuggestions: [{ text, reason }] shown as one-click choices under the name field
  */
 export default function ProductForm({ values, onChange, onSubmit, submitLabel, onCancel, blockingError, hints = {}, busy, nameSuggestions = [] }) {
@@ -58,6 +58,14 @@ export default function ProductForm({ values, onChange, onSubmit, submitLabel, o
         {hints.name && <div className="hint">{hints.name}</div>}
         {errors.name && <div className="error-text">{errors.name}</div>}
       </div>
+
+      {values.quantity !== undefined && (
+        <div className={`field ${errors.quantity ? 'field-error' : ''}`}>
+          <label htmlFor="pf-qty">Quantity</label>
+          <input id="pf-qty" type="number" min="1" step="1" value={values.quantity} onChange={(e) => set('quantity')(e.target.value)} />
+          {errors.quantity && <div className="error-text">{errors.quantity}</div>}
+        </div>
+      )}
 
       <DateField id="pf-mfg" label="Manufacturing date" optional value={values.mfgDate} onChange={set('mfgDate')} error={errors.mfgDate} hint={hints.mfgDate} />
       <DateField id="pf-exp" label="Expiry date" value={values.expiryDate} onChange={set('expiryDate')} error={errors.expiryDate} hint={hints.expiryDate} />

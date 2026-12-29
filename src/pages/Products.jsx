@@ -4,7 +4,7 @@ import ProductForm from '../components/ProductForm.jsx';
 import ProductDetails from '../components/ProductDetails.jsx';
 import { Modal, ConfirmDialog } from '../components/common.jsx';
 import { withExpiryInfo } from '../services/reminderService.js';
-import { updateProduct, deleteProduct } from '../services/storageService.js';
+import { updateProduct, deleteProduct, supportsQuantity } from '../services/storageService.js';
 import { STATUS_LABELS } from '../utils/dateUtils.js';
 
 const ORDER = { expired: 0, today: 1, soon: 2, safe: 3, unknown: 4 };
@@ -50,7 +50,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
 
   const startEdit = (p) => {
     setViewing(null);
-    setEditing({ id: p.id, values: { name: p.name, mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
+    setEditing({ id: p.id, values: { name: p.name, ...(supportsQuantity() && { quantity: p.quantity ?? 1 }), mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
   };
 
   const saveEdit = async (values) => {

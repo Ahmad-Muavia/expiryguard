@@ -157,6 +157,35 @@ What is stored:
 The `scans` table is the real-world test data the project was missing: for example, in the SQL editor
 `select corrections from scans where corrections <> '{}'` lists every date the app got wrong.
 
+### SQL Server (SSMS)
+
+Optional, for a Windows PC with SQL Server. Every product you save goes into a SQL Server table that
+you can open in SQL Server Management Studio.
+
+1. In `.env.local` in the project folder (copy `.env.example` if it does not exist), set:
+   ```
+   SQLSERVER_HOST=localhost
+   SQLSERVER_DATABASE=ExpiryGuard
+   ```
+   Use `localhost\NAME` for a named instance. It signs in with your Windows login (no password), through
+   *ODBC Driver 18 for SQL Server*.
+2. Restart `npm run dev`. The database and the `Products` table are created on first use.
+3. In SSMS, connect to the same server with *Windows Authentication* and run:
+   ```sql
+   SELECT ProductName, Quantity, MfgDate, ExpiryDate, DaysRemaining, Status
+   FROM ExpiryGuard.dbo.Products ORDER BY DaysRemaining;
+   ```
+
+`DaysRemaining` and `Status` are calculated by SQL Server from today's date whenever the table is read.
+Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring Soon** (8–30), **Safe**
+(over 30) or **Unknown** (no date). The app's own screens show 1–30 days as *Expiring Soon*.
+
+- Edits and deletions in the app change the table; changes made in SSMS show after reloading the app.
+- Products saved in this browser before are offered once: **Copy to SQL Server**.
+- While it is on, it is used instead of Supabase. Photos and scan history are not saved.
+- It works only on this computer with `npm run dev` or `npm run preview`, not on the Vercel site.
+- Tests: `npm run test:sqlserver` (uses a temporary database). Table: `database/sqlserver-schema.sql`.
+
 ## 6. Project structure
 
 ```

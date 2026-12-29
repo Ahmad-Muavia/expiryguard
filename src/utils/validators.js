@@ -31,6 +31,12 @@ export function validateProduct(p) {
   if (!p.name || !p.name.trim()) errors.name = 'Product name is required.';
   else if (p.name.trim().length > 120) errors.name = 'Product name is too long (max 120 characters).';
 
+  // Not every store has a quantity (see supportsQuantity)
+  if (p.quantity !== undefined) {
+    const q = Number(p.quantity);
+    if (!Number.isInteger(q) || q < 1 || q > 1000000) errors.quantity = 'Quantity must be a whole number from 1 to 1,000,000.';
+  }
+
   const mfgErr = validateDateValue(p.mfgDate, 'Manufacturing date');
   const expErr = validateDateValue(p.expiryDate, 'Expiry date');
   const bbErr = validateDateValue(p.bestBeforeDate, 'Best before date');

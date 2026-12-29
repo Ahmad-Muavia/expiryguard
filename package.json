@@ -15,7 +15,8 @@
     "test:scan": "node scripts/test-scan-logic.mjs",
     "test:model": "node scripts/test-datecode-model.mjs",
     "compare:engines": "node scripts/compare-engines.mjs",
-    "test:storage": "node scripts/test-storage.mjs"
+    "test:storage": "node scripts/test-storage.mjs",
+    "test:sqlserver": "node scripts/test-sqlserver.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",
@@ -29,5 +30,8 @@
   "devDependencies": {
     "@vitejs/plugin-react": "^6.3.0",
     "vite": "^8.3.6"
+  },
+  "optionalDependencies": {
+    "msnodesqlv8": "^6.3.1"
   }
 }

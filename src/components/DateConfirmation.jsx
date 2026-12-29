@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import ProductForm from './ProductForm.jsx';
 import { LABEL_TYPES } from '../services/dateParser.js';
 import { formatDate } from '../utils/dateUtils.js';
+import { supportsQuantity } from '../services/storageService.js';
 
 // form field <-> parser label type
 const FIELD_FOR_TYPE = { mfg: 'mfgDate', exp: 'expiryDate', bb: 'bestBeforeDate' };
@@ -27,6 +28,7 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
     const byId = (id) => parsed.candidates.find((c) => c.id === id);
     return {
       name: parsed.productNameGuess || '',
+      ...(supportsQuantity() && { quantity: 1 }),
       mfgDate: valueOf(byId(parsed.fields.mfg)),
       expiryDate: valueOf(byId(parsed.fields.exp)),
       bestBeforeDate: valueOf(byId(parsed.fields.bb)),

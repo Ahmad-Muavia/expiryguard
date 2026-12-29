@@ -1,11 +1,13 @@
-// Product records: cloud database (Supabase) when it is configured and the user is signed in,
-// otherwise browser storage (localStorage), as before.
+// Product records: SQL Server on this computer when it is set up (see sqlServerClient.js), else the
+// cloud database (Supabase) when it is configured and the user is signed in, otherwise browser
+// storage (localStorage).
 //
 // All functions are async. Products always have the same shape in the app:
-//   { id, name, mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
+//   { id, name, quantity (not in the cloud), mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
 //     expiryStatus, photoPath }   dates: 'YYYY-MM-DD', 'YYYY-MM' or ''
 import { getExpiryInfo } from '../utils/dateUtils.js';
 import { supabase, isCloudConfigured, PHOTO_BUCKET } from './supabaseClient.js';
+import { isSqlServerActive, sqlRequest } from './sqlServerClient.js';
 
 const KEY = 'expiryguard.products.v1';
 const IMPORTED_KEY = 'expiryguard.importedTo.v1'; // user ids the browser products were imported to
@@ -29,7 +31,12 @@ export function setCloudUser(user) {
   cloudUserId = user?.id ?? null;
 }
 
-const useCloud = () => isCloudConfigured && !!cloudUserId;
+const useCloud = () => !isSqlServerActive() && isCloudConfigured && !!cloudUserId;
+
+/** The cloud table has no quantity column, so the field is hidden there. */
+export const supportsQuantity = () => !useCloud();
+
+const withStatus = (p) => ({ ...p, expiryStatus: computeStatus(p) });
 
 // ---------------------------------------------------------------------------
 // Browser storage (fallback, and the source for the one-time import)
@@ -63,6 +70,7 @@ function newId() {
 function clean(input) {
   return {
     name: (input.name || '').trim(),
+    quantity: Number(input.quantity ?? 1),
     mfgDate: input.mfgDate || '',
     expiryDate: input.expiryDate || '',
     bestBeforeDate: input.bestBeforeDate || '',
@@ -152,6 +160,7 @@ export async function getPhotoUrl(product) {
 // Products
 // ---------------------------------------------------------------------------
 export async function loadProducts() {
+  if (isSqlServerActive()) return (await sqlRequest('GET', 'products')).map(withStatus);
   if (!useCloud()) return loadLocal();
   const { data, error } = await supabase.from('products').select('*').order('scan_date', { ascending: false });
   if (error) throw cloudError(error, 'load your products');
@@ -166,6 +175,7 @@ export async function loadProducts() {
  */
 export async function addProduct(input, { photo = null, scan = null } = {}) {
   const base = { ...clean(input), ocrText: input.ocrText || '' };
+  if (isSqlServerActive()) return { ...withStatus(await sqlRequest('POST', 'products', base)), storage: 'sqlserver' };
   if (!useCloud()) {
     const record = { id: newId(), ...base, scanDate: new Date().toISOString(), updatedAt: null };
     record.expiryStatus = computeStatus(record);
@@ -204,11 +214,13 @@ export async function addProduct(input, { photo = null, scan = null } = {}) {
 }
 
 export async function updateProduct(id, changes) {
+  if (isSqlServerActive()) return withStatus(await sqlRequest('PUT', `products/${id}`, clean(changes)));
   if (!useCloud()) {
     const products = loadLocal();
     const idx = products.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Product not found.');
     const updated = { ...products[idx], ...changes, name: (changes.name ?? products[idx].name).trim(), updatedAt: new Date().toISOString() };
+    updated.quantity = Number(updated.quantity ?? 1);
     updated.expiryStatus = computeStatus(updated);
     products[idx] = updated;
     persistLocal(products);
@@ -225,6 +237,10 @@ export async function updateProduct(id, changes) {
 }
 
 export async function deleteProduct(id) {
+  if (isSqlServerActive()) {
+    await sqlRequest('DELETE', `products/${id}`);
+    return;
+  }
   if (!useCloud()) {
     persistLocal(loadLocal().filter((p) => p.id !== id));
     return;
@@ -286,6 +302,8 @@ export function buildScanRecord(analysis, saved, source) {
 // ---------------------------------------------------------------------------
 // One-time import of the products saved in this browser
 // ---------------------------------------------------------------------------
+const importTarget = () => (isSqlServerActive() ? 'sqlserver' : cloudUserId);
+
 function importedTo() {
   try {
     return JSON.parse(localStorage.getItem(IMPORTED_KEY) || '[]');
@@ -294,19 +312,24 @@ function importedTo() {
   }
 }
 
-/** Products in this browser that have not been imported to the signed-in account yet. */
+/** Products in this browser that have not been copied to SQL Server / the signed-in account yet. */
 export function localProductsToImport() {
-  if (!useCloud() || importedTo().includes(cloudUserId)) return [];
+  if (!(isSqlServerActive() || useCloud()) || importedTo().includes(importTarget())) return [];
   return loadLocal();
 }
 
 /**
- * Copy this browser's products to the cloud account. Products already imported are skipped
+ * Copy this browser's products to SQL Server or the cloud account. Products already imported are skipped
  * (local_id is unique per user). The browser copy is kept as a backup. Returns the number copied.
  */
 export async function importLocalProducts() {
   const local = loadLocal();
-  if (local.length) {
+  if (isSqlServerActive()) {
+    // One at a time: if one fails, trying again skips those already copied.
+    for (const p of local) {
+      await sqlRequest('POST', 'products', { ...clean(p), ocrText: p.ocrText || '', scanDate: p.scanDate, localId: String(p.id) });
+    }
+  } else if (local.length) {
     const rows = local.map((p) => ({
       ...toRow(p),
       ocr_text: p.ocrText || '',
@@ -324,7 +347,7 @@ export async function importLocalProducts() {
 /** Do not offer the import again for this account in this browser. */
 export function dismissImport() {
   try {
-    localStorage.setItem(IMPORTED_KEY, JSON.stringify([...new Set([...importedTo(), cloudUserId])]));
+    localStorage.setItem(IMPORTED_KEY, JSON.stringify([...new Set([...importedTo(), importTarget()])]));
   } catch {
     /* only a convenience */
   }

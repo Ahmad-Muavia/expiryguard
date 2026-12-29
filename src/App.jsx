@@ -5,7 +5,8 @@ import Products from './pages/Products.jsx';
 import Alerts from './pages/Alerts.jsx';
 import AuthPanel from './components/AuthPanel.jsx';
 import { loadProducts, setCloudUser, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
-import { isCloudConfigured } from './services/supabaseClient.js';
+import { isCloudConfigured as cloudKeysSet } from './services/supabaseClient.js';
+import { isSqlServerActive } from './services/sqlServerClient.js';
 import { getUser, onAuthChange, signOut } from './services/authService.js';
 import { getAlerts } from './services/reminderService.js';
 import { runReminderCheck } from './services/notificationService.js';
@@ -24,6 +25,9 @@ function readHash() {
 }
 
 export default function App() {
+  // Fixed before the first render (main.jsx). With SQL Server there is no account to sign in to.
+  const sqlServer = isSqlServerActive();
+  const isCloudConfigured = cloudKeysSet && !sqlServer;
   const [route, setRoute] = useState(readHash);
   const [products, setProducts] = useState([]);
   const [loadError, setLoadError] = useState('');
@@ -46,6 +50,7 @@ export default function App() {
   // Sign-in state (cloud database). Products are (re)loaded for whoever is signed in.
   useEffect(() => {
     if (!isCloudConfigured) {
+      setImportCount(localProductsToImport().length);
       refresh();
       return undefined;
     }
@@ -57,7 +62,7 @@ export default function App() {
     };
     getUser().then(apply);
     return onAuthChange(apply);
-  }, [refresh]);
+  }, [refresh, isCloudConfigured]);
 
   useEffect(() => {
     const onHash = () => setRoute(readHash());
@@ -85,7 +90,7 @@ export default function App() {
     try {
       const n = await importLocalProducts();
       setImportCount(0);
-      setImportMsg(`${n} product${n === 1 ? '' : 's'} copied to your account. The copy in this browser is kept as a backup.`);
+      setImportMsg(`${n} product${n === 1 ? '' : 's'} copied to ${sqlServer ? 'SQL Server' : 'your account'}. The copy in this browser is kept as a backup.`);
       await refresh();
     } catch (err) {
       setImportMsg('');
@@ -153,9 +158,9 @@ export default function App() {
             {importCount > 0 && (
               <div className="notice notice-warn import-offer">
                 {importCount} product{importCount === 1 ? ' is' : 's are'} saved in this browser from before. Copy{' '}
-                {importCount === 1 ? 'it' : 'them'} to your account?{' '}
+                {importCount === 1 ? 'it' : 'them'} to {sqlServer ? 'SQL Server' : 'your account'}?{' '}
                 <button className="btn btn-primary btn-sm" disabled={importing} onClick={runImport}>
-                  {importing ? 'Copying…' : 'Copy to my account'}
+                  {importing ? 'Copying…' : sqlServer ? 'Copy to SQL Server' : 'Copy to my account'}
                 </button>{' '}
                 <button className="btn btn-link btn-sm" onClick={() => { dismissImport(); setImportCount(0); }}>Not now</button>
               </div>
@@ -167,7 +172,7 @@ export default function App() {
       </main>
       <footer className="footer">
         ExpiryGuard prototype ·{' '}
-        {user ? 'data is saved in your cloud account' : 'data is stored only in this browser (localStorage)'}
+        {sqlServer ? 'data is saved in SQL Server on this computer' : user ? 'data is saved in your cloud account' : 'data is stored only in this browser (localStorage)'}
       </footer>
     </div>
   );

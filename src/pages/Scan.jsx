@@ -464,7 +464,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
           <div className="success-icon">✓</div>
           <h2>Product saved</h2>
           <p>
-            <strong>{saved.name}</strong> was saved{saved.storage === 'cloud' ? ' to your account' : ''}.{' '}
+            <strong>{saved.name}</strong> was saved{{ cloud: ' to your account', sqlserver: ' to SQL Server' }[saved.storage] || ''}.{' '}
             {(() => {
               const info = getExpiryInfo(saved.expiryDate || saved.bestBeforeDate);
               return `Status: ${STATUS_LABELS[info.status]}${info.daysRemaining !== null ? ` (${formatDaysRemaining(info.daysRemaining)})` : ''}.`;

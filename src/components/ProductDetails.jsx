@@ -22,6 +22,12 @@ export default function ProductDetails({ product, onEdit, onDelete }) {
         <dd><StatusBadge status={info.status} /></dd>
         <dt>Days remaining</dt>
         <dd>{formatDaysRemaining(info.daysRemaining)}</dd>
+        {product.quantity && (
+          <>
+            <dt>Quantity</dt>
+            <dd>{product.quantity}</dd>
+          </>
+        )}
         <dt>Manufacturing date</dt>
         <dd>{formatDate(product.mfgDate)}</dd>
         <dt>Expiry date</dt>

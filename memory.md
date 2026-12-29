@@ -35,6 +35,19 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – SQL Server (SSMS) storage and quantity
+
+- **What:** products can be saved in a local SQL Server database (`SQLSERVER_HOST` in `.env.local`).
+  A Vite plugin serves `/api/sqlserver/*` to this computer only and writes to `dbo.Products`;
+  `DaysRemaining` and `Status` are computed columns. New **Quantity** field (not in Supabase mode).
+- **Why:** to see every scanned product in SSMS.
+- **Files:** `server/`, `database/sqlserver-schema.sql`, `src/services/sqlServerClient.js`,
+  `storageService.js`, `App.jsx`, `main.jsx`, product form/table/details, `validators.js`,
+  `vite.config.js`, `scripts/test-sqlserver.mjs`. New optional dependency `msnodesqlv8`.
+- **Tested:** `npm run test:sqlserver`.
+- **Review notes:** SQL Server takes priority over Supabase when both are set. Photos and scan history
+  are not stored in SQL Server. The Supabase table has no quantity column.
+
 ### 2026-11-12 – Vercel deployment fix
 
 - **What:**
