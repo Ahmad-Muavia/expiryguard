@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { formatMoney, timeline } from '../services/inventoryAnalytics.js';
+import { axisTicks, formatMoney, timeline } from '../services/inventoryAnalytics.js';
 import { quantityOf } from '../utils/stock.js';
 
 const SCALES = {
@@ -12,13 +12,6 @@ const dateAt = (days) => { const d = new Date(); return new Date(d.getFullYear()
 const short = (days) => dateAt(days).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 export const rangeLabel = (min, max) => (min === max ? (min === 0 ? 'Today' : short(min)) : `${short(min)} to ${short(max)}`);
 
-/** Top of the axis: 1, 2 or 5 times a power of ten, in at most 4 steps. */
-function axisTicks(max) {
-  const raw = Math.max(max, 1) / 3;
-  const power = 10 ** Math.floor(Math.log10(raw));
-  const step = Math.max(1, [1, 2, 5, 10].find((m) => m * power >= raw) * power);
-  return Array.from({ length: Math.ceil(Math.max(max, 1) / step) + 1 }, (_, i) => i * step);
-}
 const tick = (n) => (n >= 1000 ? `${+(n / 1000).toFixed(1)}k` : String(n));
 
 /** What expires when. Click a bar, or drag across several, to filter the page. */

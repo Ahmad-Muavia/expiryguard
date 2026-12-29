@@ -1,7 +1,7 @@
 // The demo store: two months of a small supermarket, made by running the real operations (deliveries,
 // shelf placement, sales, approvals, returns) with past dates. No figure is written directly.
 import { byFefo, isSellable } from '../shared/platform.js';
-import { addDays, dateOf, lockStore } from './services/common.js';
+import { addDays, dateOf, lockStore, stamp } from './services/common.js';
 import { createStore, insertUser } from './services/auth.js';
 import { saveProduct, saveSupplier } from './services/catalog.js';
 import { runEngine } from './services/engine.js';
@@ -125,6 +125,9 @@ export async function seedDemo(db, now = new Date(), log = () => {}) {
     if (ago % 10 === 0) log(`${ago} days left to simulate`);
   }
 
+  // Everybody has read the news of the past weeks.
+  await db.query(`INSERT INTO store.NotificationReads (NotificationId, UserId, ReadAt) SELECT n.NotificationId, u.UserId, n.CreatedAt FROM store.Notifications n
+    JOIN store.Users u ON u.StoreId = n.StoreId AND (n.UserId = u.UserId OR n.RoleCode = u.RoleCode) WHERE n.StoreId = ? AND n.CreatedAt < ?`, [storeId, stamp(at(2, 0))]);
   await db.query('ALTER DATABASE CURRENT SET DELAYED_DURABILITY = DISABLED');
   return storeId;
 

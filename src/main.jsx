@@ -1,17 +1,19 @@
-import React from 'react';
+import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App.jsx';
-import { initSqlServer } from './services/sqlServerClient.js';
+import { getSession } from './platform/api.js';
 import { removeOldSamples } from './services/storageService.js';
 import './index.css';
 
-removeOldSamples();
+// With a server (npm run dev / npm start) this is the platform with accounts and SQL Server.
+// Without one, e.g. on Vercel, it is the browser-only version for one person.
+const Platform = lazy(() => import('./platform/PlatformApp.jsx'));
+const BrowserOnly = lazy(() => import('./App.jsx'));
 
-// Where products are stored has to be known before the first render.
-initSqlServer().then(() => {
+getSession().then((session) => {
+  if (!session) removeOldSamples();
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
-      <App />
+      <Suspense fallback={null}>{session ? <Platform initial={session} /> : <BrowserOnly />}</Suspense>
     </React.StrictMode>
   );
 });

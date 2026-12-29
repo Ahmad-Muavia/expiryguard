@@ -334,10 +334,12 @@ export async function customerReturn(db, ctx, saleItemId, input) {
   });
 }
 
-export async function listSales(db, ctx, limit = 200) {
-  const rows = await db.query(`SELECT TOP (${Number(limit)}) i.SaleItemId, s.SaleId, ${timeText('s.SoldAt')} AS SoldAt, s.Source, s.ExternalRef, u.FullName, p.Name, b.BatchCode, i.BatchId, i.Quantity, i.ReturnedQuantity, i.ListPrice, i.UnitPrice, i.BatchAssumed
+/** The newest sales; with a period, those of the period. */
+export async function listSales(db, ctx, { from, to } = {}) {
+  const period = !validateDateValue(from) && from && !validateDateValue(to) && to;
+  const rows = await db.query(`SELECT TOP (${period ? 20000 : 200}) i.SaleItemId, s.SaleId, ${timeText('s.SoldAt')} AS SoldAt, s.Source, s.ExternalRef, u.FullName, p.Name, b.BatchCode, i.BatchId, i.Quantity, i.ReturnedQuantity, i.ListPrice, i.UnitPrice, i.BatchAssumed
     FROM store.SaleItems i JOIN store.Sales s ON s.SaleId = i.SaleId JOIN store.Users u ON u.UserId = s.UserId JOIN store.Products p ON p.ProductId = i.ProductId JOIN store.Batches b ON b.BatchId = i.BatchId
-    WHERE s.StoreId = ? ORDER BY s.SoldAt DESC, i.SaleItemId DESC`, [ctx.storeId]);
+    WHERE s.StoreId = ? ${period ? 'AND s.SoldAt >= ? AND s.SoldAt < DATEADD(DAY, 1, CAST(? AS DATETIME2))' : ''} ORDER BY s.SoldAt DESC, i.SaleItemId DESC`, [ctx.storeId, ...(period ? [from, to] : [])]);
   return rows.map((r) => ({ id: r.SaleItemId, saleId: r.SaleId, soldAt: r.SoldAt, source: r.Source, reference: r.ExternalRef || '', employee: r.FullName, product: r.Name, batchId: r.BatchId, batch: r.BatchCode, quantity: r.Quantity, returned: r.ReturnedQuantity, listPrice: r.ListPrice, unitPrice: r.UnitPrice, assumed: r.BatchAssumed }));
 }
 

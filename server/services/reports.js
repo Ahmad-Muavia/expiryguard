@@ -143,7 +143,7 @@ export async function activity(db, ctx, { userId, before } = {}) {
 }
 
 export async function listMovements(db, ctx, { type, from, to } = {}) {
-  return db.query(`SELECT TOP 2000 m.MovementId AS id, ${timeText('m.CreatedAt')} AS at, m.Type AS type, m.FromZone AS fromZone, m.ToZone AS toZone, m.Quantity AS quantity, b.BatchCode AS batch, m.BatchId AS batchId, p.Name AS product, u.FullName AS employee,
+  return db.query(`SELECT TOP 20000 m.MovementId AS id, ${timeText('m.CreatedAt')} AS at, m.Type AS type, m.FromZone AS fromZone, m.ToZone AS toZone, m.Quantity AS quantity, b.BatchCode AS batch, m.BatchId AS batchId, p.Name AS product, u.FullName AS employee,
       m.TaskId AS taskId, m.SaleId AS saleId, m.Notes AS notes
     FROM store.StockMovements m JOIN store.Batches b ON b.BatchId = m.BatchId JOIN store.Products p ON p.ProductId = b.ProductId JOIN store.Users u ON u.UserId = m.UserId
     WHERE m.StoreId = ? AND (? = '' OR m.Type = ?) AND m.CreatedAt >= ? AND m.CreatedAt < DATEADD(DAY, 1, CAST(? AS DATETIME2)) ORDER BY m.MovementId DESC`,

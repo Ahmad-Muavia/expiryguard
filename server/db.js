@@ -3,7 +3,27 @@
 import { readdir, readFile } from 'node:fs/promises';
 
 const MIGRATIONS = new URL('../database/migrations/', import.meta.url);
-const MAX_CONNECTIONS = 8;
+const MAX_CONNECTIONS = 4;
+const LOCK_TIMEOUT = 20000; // ms; a statement never waits longer than this for another one
+
+// The driver runs every statement on one of Node's four worker threads, also while the statement waits
+// for a lock inside SQL Server. If four waited for the same open transaction, that transaction would get
+// no thread to finish, and the whole server would freeze. So at most two threads are for single
+// statements; the others are for transactions, of which each database runs one at a time.
+const MAX_SINGLE = 2;
+let single = 0;
+const singleQueue = [];
+async function withThread(work) {
+  if (single >= MAX_SINGLE) await new Promise((resolve) => singleQueue.push(resolve));
+  else single++;
+  try {
+    return await work();
+  } finally {
+    const next = singleQueue.shift();
+    if (next) next(); // takes over this place
+    else single--;
+  }
+}
 
 /** An error whose message can be shown to the user, with an HTTP status. */
 export class AppError extends Error {
@@ -30,7 +50,9 @@ export function createDb({ host, database, driver = 'ODBC Driver 18 for SQL Serv
       throw new AppError(503, 'The SQL Server driver is not installed. Run npm install again.');
     }
     try {
-      return await sql.promises.open(connectionString(db));
+      const conn = await sql.promises.open(connectionString(db));
+      await conn.promises.query(`SET LOCK_TIMEOUT ${LOCK_TIMEOUT}`);
+      return conn;
     } catch (err) {
       console.error('[SQL Server]', err.message);
       throw new AppError(503, 'The database cannot be reached. Check that SQL Server is running, then try again.');
@@ -83,6 +105,7 @@ export function createDb({ host, database, driver = 'ODBC Driver 18 for SQL Serv
         console.error('[SQL Server]', err.message);
         throw new AppError(409, 'The data changed in the meantime, or a value is not allowed. Nothing was saved. Reload and try again.');
       }
+      if (err.code === 1222) throw new AppError(503, 'The database is busy. Nothing was saved. Try again.');
       if (broken) throw new AppError(503, 'The connection to the database was lost. Nothing was saved. Try again.');
       throw new Error(cleanMessage(err), { cause: err });
     } finally {
@@ -90,9 +113,8 @@ export function createDb({ host, database, driver = 'ODBC Driver 18 for SQL Serv
     }
   }
 
-  // Transactions of this process run one after the other. The driver works on Node's few worker threads:
-  // if several transactions waited inside SQL Server for the store's lock, they would use up all threads
-  // and the one that holds the lock could not go on. (The lock itself still covers a second process.)
+  // Transactions of this process run one after the other (see withThread). The lock in the database still
+  // covers a second process.
   let queue = Promise.resolve();
   function inTurn(work) {
     const result = queue.then(work);
@@ -144,7 +166,7 @@ export function createDb({ host, database, driver = 'ODBC Driver 18 for SQL Serv
     raw: (sql) => withConnection((q) => q(sql)),
     async query(sql, params) {
       await prepare();
-      return withConnection((q) => q(sql, params));
+      return withThread(() => withConnection((q) => q(sql, params)));
     },
     /** All or nothing: an error in fn rolls everything back. */
     async transaction(fn) {

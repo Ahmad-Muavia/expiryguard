@@ -121,3 +121,11 @@ export function toCsv(rows) {
   ]);
   return `\uFEFF${[head, ...lines].map((l) => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
+
+/** Top of the axis: 1, 2 or 5 times a power of ten, in at most 4 steps. */
+export function axisTicks(max) {
+  const raw = Math.max(max, 1) / 3;
+  const power = 10 ** Math.floor(Math.log10(raw));
+  const step = Math.max(1, [1, 2, 5, 10].find((m) => m * power >= raw) * power);
+  return Array.from({ length: Math.ceil(Math.max(max, 1) / step) + 1 }, (_, i) => i * step);
+}

@@ -22,8 +22,9 @@ export async function runEngine(db, storeId, now = new Date()) {
     const since = new Map((await q(`SELECT ProductId, ${dateText('MIN(ReceivedDate)')} AS First FROM store.Batches WHERE StoreId = ? GROUP BY ProductId`, [storeId])).map((r) => [r.ProductId, r.First]));
     const shelved = new Set((await q("SELECT DISTINCT BatchId FROM store.StockMovements WHERE StoreId = ? AND Type = 'TO_SHELF'", [storeId])).map((r) => r.BatchId));
     const current = new Map((await q('SELECT * FROM store.Recommendations WHERE StoreId = ? AND IsCurrent = 1', [storeId])).map((r) => [r.BatchId, r]));
-    const tasks = await q(`SELECT TaskId, BatchId, Action, Status, Stage, Quantity, DoneQuantity, CreatedBy FROM store.Tasks WHERE StoreId = ? AND (Status IN ${OPEN_SQL} OR Status = 'REJECTED')`, [storeId]);
-    const isOpen = (t) => t.Status !== 'REJECTED';
+    const tasks = await q(`SELECT TaskId, BatchId, Action, Status, Stage, Quantity, DoneQuantity, DiscountPercent, Reason, Priority, ApprovalStatus, CreatedBy FROM store.Tasks WHERE StoreId = ? AND (Status IN ${OPEN_SQL} OR Status = 'REJECTED' OR (Status = 'COMPLETED' AND Action = 'DISCOUNT'))`, [storeId]);
+    const isOpen = (t) => !['REJECTED', 'COMPLETED'].includes(t.Status);
+    const isUntouched = (t) => t.CreatedBy === null && !t.DoneQuantity && ['AWAITING_APPROVAL', 'PENDING'].includes(t.Status);
 
     const byProduct = new Map();
     for (const b of batches) {
@@ -68,11 +69,26 @@ export async function runEngine(db, storeId, now = new Date()) {
             [storeId, r.id, r.action, r.reason, r.confidence, rate.perDay, r.expected, r.unsold, stamp(now), stamp(now)]);
         }
         const mine = tasks.filter((t) => t.BatchId === r.id);
+        const commercial = ['DISCOUNT', 'RETURN'];
+        for (const x of mine) {
+          if (x.Status !== 'AWAITING_APPROVAL' || !isUntouched(x) || !commercial.includes(x.Action) || r.tasks.some((t) => t.action === x.Action)) continue;
+          await q("UPDATE store.Tasks SET Status = 'CANCELLED', CompletedAt = ?, Notes = ? WHERE TaskId = ?", [stamp(now), 'Closed automatically: no longer recommended.', x.TaskId]);
+          x.Status = 'CLOSED';
+        }
         for (const t of r.tasks) {
-          const commercial = ['DISCOUNT', 'RETURN'];
+          // A suggestion nobody has decided or started yet follows the stock and the date.
+          const same = mine.find((x) => x.Action === t.action && isUntouched(x));
+          if (same) {
+            const reason = t.reason.slice(0, 500);
+            const percent = t.discountPercent ?? null;
+            if (same.Reason !== reason || same.Quantity !== t.quantity || same.DiscountPercent !== percent || same.Priority !== t.priority) {
+              await q('UPDATE store.Tasks SET Reason = ?, Quantity = ?, DiscountPercent = ?, Priority = ?, Stage = ? WHERE TaskId = ?', [reason, t.quantity, percent, t.priority, batch.expiryStatus, same.TaskId]);
+            }
+            continue;
+          }
           if (mine.some((x) => isOpen(x) && x.Status !== 'CLOSED' && (x.Action === t.action || (commercial.includes(t.action) && commercial.includes(x.Action)) || (['PLACE', 'ROTATE'].includes(t.action) && ['PLACE', 'ROTATE'].includes(x.Action))))) continue;
-          // A rejected suggestion comes back only when the batch has reached a later expiry stage.
-          if (mine.some((x) => x.Status === 'REJECTED' && x.Action === t.action && x.Stage === batch.expiryStatus)) continue;
+          // A rejected suggestion, or a discount for which management chose another percentage, comes back only at a later expiry stage.
+          if (mine.some((x) => ['REJECTED', 'COMPLETED'].includes(x.Status) && x.Action === t.action && x.Stage === batch.expiryStatus)) continue;
           await createTask(q, ctx, batch, t, settings);
           created++;
         }

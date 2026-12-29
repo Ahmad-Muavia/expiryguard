@@ -45,7 +45,7 @@ const ROUTES = [
   ['POST', 'batches/:id/move', 'stock.move', ({ db, ctx, id, body }) => stock.transfer(db, ctx, id, body), RECHECK],
   ['POST', 'batches/:id/shelf', 'stock.move', ({ db, ctx, id, body }) => stock.changeShelf(db, ctx, id, body)],
 
-  ['GET', 'sales', 'sale.view', ({ db, ctx }) => stock.listSales(db, ctx)],
+  ['GET', 'sales', 'sale.view', ({ db, ctx, query }) => stock.listSales(db, ctx, Object.fromEntries(query))],
   ['POST', 'sales', 'sale.record', ({ db, ctx, body }) => stock.sell(db, ctx, { items: body.items }), RECHECK],
   ['POST', 'sales/import', 'sale.import', ({ db, ctx, body }) => stock.importSales(db, ctx, body), RECHECK],
   ['POST', 'sales/:id/return', 'sale.record', ({ db, ctx, id, body }) => stock.customerReturn(db, ctx, id, body), RECHECK],

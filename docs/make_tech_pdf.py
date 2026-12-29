@@ -88,10 +88,10 @@ SECTIONS = [
           "while the camera is scanning."),
          ("SQL Server (SSMS)", "Microsoft's relational database, on this computer.",
           "Main storage. Products and stock actions are saved in the <i>ExpiryGuard</i> database and can be opened in "
-          "SQL Server Management Studio. Days remaining and status are calculated by SQL Server from today's date."),
+          "SQL Server Management Studio. It holds products, batches, stock movements, sales, tasks and accounts."),
          ("Local API (server/) with msnodesqlv8", "A small Node.js server part inside <i>npm run dev</i>, and the ODBC "
           "driver package.",
-          "Passes data between the page and SQL Server using your Windows login. Only this computer can use it."),
+          "Passes data between the page and SQL Server using your Windows login. It checks the account and role of every request."),
          ("localStorage", "Small key-value storage inside the browser.",
           "Used by the online demo instead of SQL Server: the data stays in the visitor's own browser."),
          ("Vercel", "A hosting service for websites.",
@@ -208,7 +208,7 @@ story = [
         "ExpiryGuard is a local web app that tracks product expiry dates. You show a product to the laptop webcam. "
         "The app finds the date code by itself, reads the product name and the manufacturing, expiry and best-before "
         "dates from the same picture, and opens a review page where you confirm or correct them before saving. "
-        "It runs on the laptop, with SQL Server as its database: no accounts, no API keys and no paid services.",
+        "It runs on the laptop, with SQL Server as its database: no API keys and no paid services.",
         body),
     Paragraph("How a scan flows through the tools", h1),
 ]

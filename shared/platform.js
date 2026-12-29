@@ -155,7 +155,8 @@ export function recommend(batches, rate, settings) {
     }
 
     const doubt = rate.confidence === 'LOW' ? ' Low confidence: there is little sales history.' : '';
-    const sales = `About ${plural(expected, 'unit')} of ${units.toLocaleString('en-US')} will sell in time at ${rate.perDay.toFixed(1)} a day, so ${unsold.toLocaleString('en-US')} may be left.${doubt}`;
+    const sales = rate.perDay < 0.05 ? `Hardly any were sold so far, so all ${units.toLocaleString('en-US')} may be left.${doubt}`
+      : `About ${plural(expected, 'unit')} of ${units.toLocaleString('en-US')} will sell in time at ${rate.perDay.toFixed(1)} a day, so ${unsold.toLocaleString('en-US')} may be left.${doubt}`;
     if (NEAR_EXPIRY.includes(b.expiryStatus) && unsold > 0) {
       if (takesBack(false) && b.supplier.creditPercent >= 50) {
         const left = b.daysLeft - b.supplier.returnNoticeDays;

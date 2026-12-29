@@ -27,7 +27,7 @@ function advice(r) {
 }
 
 /** Per category: what is running low, selling slowly, or likely to expire unsold. */
-export default function Analysis({ products, navigate }) {
+export default function Analysis({ products, navigate, load = loadActions }) {
   const [actions, setActions] = useState(null);
   const [error, setError] = useState('');
   const [category, setCategory] = useState(null);
@@ -35,12 +35,12 @@ export default function Analysis({ products, navigate }) {
 
   const reload = useCallback(async () => {
     try {
-      setActions(await loadActions());
+      setActions(await load());
       setError('');
     } catch (err) {
       setError(err.message);
     }
-  }, []);
+  }, [load]);
   useEffect(() => { reload(); }, [reload]);
 
   const a = useMemo(() => actions && analyzeSales(products, actions, { leadDays: lead }), [products, actions, lead]);

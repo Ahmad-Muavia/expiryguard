@@ -1,5 +1,5 @@
 // Storage layer tests: `npm run test:storage`
-// Browser storage, as used by the deployed demo (SQL Server: test-sqlserver.mjs).
+// Browser storage, as used by the website without a server (SQL Server: test-platform.mjs).
 const mem = new Map();
 globalThis.localStorage = {
   getItem: (k) => (mem.has(k) ? mem.get(k) : null),
@@ -7,7 +7,7 @@ globalThis.localStorage = {
   removeItem: (k) => mem.delete(k),
 };
 
-const { addProduct, loadProducts, updateProduct, deleteProduct, localProductsToImport, loadActions, recordAction } =
+const { addProduct, loadProducts, updateProduct, deleteProduct, loadActions, recordAction } =
   await import('../src/services/storageService.js');
 
 let failures = 0;
@@ -46,7 +46,6 @@ try {
 check('more than the stock cannot be sold', threw && (await loadProducts())[0].quantity === 3);
 await deleteProduct(p.id);
 check('delete removes it and its history', (await loadProducts()).length === 0 && (await loadActions()).length === 0);
-check('no copy offered without SQL Server', localProductsToImport().length === 0);
 
 console.log('Sample products the website used to add');
 const { removeOldSamples } = await import('../src/services/storageService.js');

@@ -1,5 +1,5 @@
-// Product records: SQL Server on this computer when it is set up (see sqlServerClient.js), otherwise
-// browser storage (localStorage), e.g. on the deployed demo.
+// Product records of the browser-only version (no server, e.g. the website on Vercel): localStorage.
+// The platform keeps its records in SQL Server instead (src/platform, server).
 //
 // All functions are async. Products always have the same shape in the app:
 //   { id, name, quantity, barcode, batchNo, category, unitCost (number or null),
@@ -7,10 +7,8 @@
 //     expiryStatus }   dates: 'YYYY-MM-DD', 'YYYY-MM' or ''
 import { getExpiryInfo } from '../utils/dateUtils.js';
 import { ACTION_EFFECT, quantityOf, validateAction } from '../utils/stock.js';
-import { isSqlServerActive, sqlRequest } from './sqlServerClient.js';
 
 const KEY = 'expiryguard.products.v1';
-const IMPORTED_KEY = 'expiryguard.importedTo.v1'; // stores the browser products were copied to
 
 /** The date used for status: expiry date, or best before date if no expiry date. */
 export function statusDateOf(product) {
@@ -74,21 +72,18 @@ function clean(input) {
 // Products
 // ---------------------------------------------------------------------------
 export async function loadProducts() {
-  if (isSqlServerActive()) return (await sqlRequest('GET', 'products')).map(withStatus);
   return loadLocal();
 }
 
 /** Create a product { name, mfgDate, expiryDate, bestBeforeDate, ocrText, ... }. Returns the saved record. */
 export async function addProduct(input) {
   const base = { ...clean(input), ocrText: input.ocrText || '' };
-  if (isSqlServerActive()) return { ...withStatus(await sqlRequest('POST', 'products', base)), storage: 'sqlserver' };
   const record = withStatus({ id: newId(), ...base, scanDate: input.scanDate || new Date().toISOString(), updatedAt: null });
   persistLocal([record, ...loadLocal()]);
   return record;
 }
 
 export async function updateProduct(id, changes) {
-  if (isSqlServerActive()) return withStatus(await sqlRequest('PUT', `products/${id}`, clean(changes)));
   const products = loadLocal();
   const idx = products.findIndex((p) => p.id === id);
   if (idx === -1) throw new Error('Product not found.');
@@ -98,10 +93,6 @@ export async function updateProduct(id, changes) {
 }
 
 export async function deleteProduct(id) {
-  if (isSqlServerActive()) {
-    await sqlRequest('DELETE', `products/${id}`);
-    return;
-  }
   persistLocal(loadLocal().filter((p) => p.id !== id));
   localStorage.setItem(ACTIONS_KEY, JSON.stringify(localActions().filter((a) => a.productId !== id)));
 }
@@ -137,7 +128,6 @@ export function removeOldSamples() {
 
 /** Newest first: { id, productId, type, quantity, note, createdAt } */
 export async function loadActions() {
-  if (isSqlServerActive()) return sqlRequest('GET', 'actions');
   return localActions();
 }
 
@@ -146,9 +136,6 @@ export async function recordAction(productId, { type, quantity = 0, note = '' })
   const problem = validateAction({ type, quantity });
   if (problem) throw new Error(problem);
   const units = ACTION_EFFECT[type] ? Number(quantity) : 0;
-  if (isSqlServerActive()) {
-    return (await sqlRequest('POST', `products/${productId}/actions`, { type, quantity: units, note })).id;
-  }
   const products = loadLocal();
   const p = products.find((x) => x.id === productId);
   if (!p) throw new Error('Product not found.');
@@ -165,10 +152,6 @@ export async function recordAction(productId, { type, quantity = 0, note = '' })
 
 /** Take back an action recorded by mistake: the quantity goes back and the action is deleted. */
 export async function undoAction(id) {
-  if (isSqlServerActive()) {
-    await sqlRequest('DELETE', `actions/${id}`);
-    return;
-  }
   const actions = localActions();
   const action = actions.find((a) => a.id === id);
   const products = loadLocal();
@@ -179,40 +162,4 @@ export async function undoAction(id) {
   Object.assign(p, { quantity, updatedAt: new Date().toISOString() });
   persistLocal(products);
   localStorage.setItem(ACTIONS_KEY, JSON.stringify(actions.filter((a) => a.id !== id)));
-}
-
-// ---------------------------------------------------------------------------
-// One-time copy of the products saved in this browser to SQL Server
-// ---------------------------------------------------------------------------
-function importedTo() {
-  try {
-    return JSON.parse(localStorage.getItem(IMPORTED_KEY) || '[]');
-  } catch {
-    return [];
-  }
-}
-
-/** Products in this browser that have not been copied to SQL Server yet. */
-export function localProductsToImport() {
-  return isSqlServerActive() && !importedTo().includes('sqlserver') ? loadLocal() : [];
-}
-
-/** Copy this browser's products to SQL Server; the browser copy is kept. Returns the number copied. */
-export async function importLocalProducts() {
-  const local = loadLocal();
-  // One at a time: if one fails, trying again skips those already copied.
-  for (const p of local) {
-    await sqlRequest('POST', 'products', { ...clean(p), ocrText: p.ocrText || '', scanDate: p.scanDate, localId: String(p.id) });
-  }
-  dismissImport();
-  return local.length;
-}
-
-/** Do not offer the copy again in this browser. */
-export function dismissImport() {
-  try {
-    localStorage.setItem(IMPORTED_KEY, JSON.stringify([...new Set([...importedTo(), 'sqlserver'])]));
-  } catch {
-    /* only a convenience */
-  }
 }

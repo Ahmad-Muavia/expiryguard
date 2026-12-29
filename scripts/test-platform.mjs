@@ -265,10 +265,20 @@ const PARTS = {
     console.log('Rejection');
     const task = await taskOf(manager, 'DISCOUNT');
     if (task) {
+      const b = (await manager('GET', 'batches')).data.find((x) => x.id === task.batchId);
+      await shelf('POST', `batches/${b.id}/move`, { type: 'QUARANTINE', from: b.shelf ? 'SHELF' : 'WAREHOUSE', quantity: 1, note: 'Torn' });
+      const fresh = await taskOf(manager, 'DISCOUNT', task.batchId);
+      check('an undecided suggestion follows the stock', !fresh || (fresh.id === task.id && fresh.quantity === b.warehouse + b.shelf - 1 && fresh.reason !== task.reason), { before: task, fresh });
       await manager('POST', `tasks/${task.id}/decide`, { decision: 'REJECTED', note: 'Not now' });
       await runEngine(db, 1);
       check('a rejected discount is not asked for again at the same stage', !(await taskOf(manager, 'DISCOUNT', task.batchId)));
     } else check('there is a discount to reject', false, (await manager('GET', 'tasks')).data.map((t) => [t.action, t.status]));
+    const { data: slow } = await operator('POST', 'receipts', delivery({ product: { name: 'Slow syrup', category: 'Grocery', barcode: '2900000000995' }, expiryDate: inDays(20) }));
+    const offer = await taskOf(manager, 'DISCOUNT', slow.batchId);
+    await manager('POST', `tasks/${offer?.id}/decide`, { decision: 'APPROVED', discountPercent: 5 });
+    await shelf('POST', `tasks/${offer?.id}/complete`, {});
+    await runEngine(db, 1);
+    check('a percentage chosen by management is not questioned at the same stage', (await batchOf(manager, slow.batchId)).discount === 5 && !(await taskOf(manager, 'DISCOUNT', slow.batchId)), offer);
   },
 
   async access({ db, client, manager, operator, shelf }) {
@@ -329,6 +339,21 @@ const PARTS = {
     const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(50)]).toString('base64');
     check('a picture is stored and served', (await operator('POST', `products/${productId}/image`, { dataUrl: `data:image/png;base64,${png}` })).status === 200 && (await shelf('GET', `products/${productId}/image`, null, { raw: true })).headers.get('content-type') === 'image/png');
     check('HTML dressed up as a picture is refused', (await operator('POST', `products/${productId}/image`, { dataUrl: `data:image/png;base64,${Buffer.from('<script>alert(1)</script>').toString('base64')}` })).status === 400);
+
+    console.log('Many readers while a change is being written');
+    const outcome = await Promise.race([
+      Promise.all([
+        db.transaction(async (q) => {
+          await q("UPDATE store.Users SET Phone = '1' WHERE StoreId = 1");
+          await new Promise((r) => setTimeout(r, 400)); // the readers below now wait for this row
+          await q("UPDATE store.Users SET Phone = '2' WHERE StoreId = 1");
+        }),
+        ...Array.from({ length: 12 }, () => new Promise((r) => setTimeout(r, 100)).then(() => manager('GET', 'users'))),
+      ]).then((all) => all.slice(1).every((r) => r.status === 200)),
+      new Promise((r) => setTimeout(() => r('frozen'), 8000)),
+    ]);
+    check('nobody freezes: 12 readers and the change all finish', outcome === true, outcome);
+    if (outcome === 'frozen') { console.log('The server is frozen; the rest cannot be tested.'); process.exit(1); }
 
     console.log('Another store in the same database');
     await db.query("INSERT INTO store.Stores (Name) VALUES (N'Second Store')");

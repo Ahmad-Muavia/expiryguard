@@ -35,6 +35,22 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Retail platform: accounts, roles, central database
+
+- **What:** the app on localhost is now a store platform with three roles, batches in warehouse, shelf and
+  quarantine, a stock ledger, sales, tasks and approvals, recommendations, supplier returns, dashboards,
+  reports (CSV, Excel), notifications, activity log, settings and a demo store. The scanner is the same.
+  The website stays the browser-only version.
+- **Why:** requested.
+- **Files:** new `server/`, `shared/`, `database/migrations/`, `src/platform/`, `docs/PLATFORM.md`,
+  `DetectedDates.jsx`, `scripts/demo-reset.mjs`, `test-platform*.mjs`; changed `main.jsx`, `App.jsx`, `Scan.jsx`,
+  `DateConfirmation.jsx`, `Analysis.jsx`, `storageService.js`, `stockService.js`. Deleted: the earlier
+  single-user SQL Server API and its test.
+- **Database:** new schema `store`; `dbo.Products` and `dbo.StockActions` are not touched.
+- **Tested:** see `docs/PLATFORM.md`, section 10. A freeze found on the way (many readers waiting for one open
+  transaction used up all driver threads) is fixed in `server/db.js` and has a test.
+- **Review notes:** no real webcam, handheld scanner or till was tested.
+
 ### 2026-12-29 – Date detection about 2.5 times faster
 
 - **What:** photos show the dates as soon as they are certain; the product name follows. The live camera
