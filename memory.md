@@ -35,6 +35,26 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Reading small date codes on real pack photos (zoom)
+
+- **What:** when no clear expiry date is read, the app now looks closer: small overlapping windows
+  around the place where a label or a date-like text was seen are enlarged and read one by one, and
+  the windows vote. If the first reading saw nothing useful, a quick look over the photo finds the
+  place. For dates stamped across small print, a second try removes the thin strokes first.
+- **Parser:** `EXP.31.12.26` and `MFG-11/2026` (label joined to the date) were read by the model but
+  refused by the parser. Also new: GS1 codes `M(11) 07-26`, `E(17) 07-28`, `(17)280731`; labels with
+  one misread letter (`E4P`, `MF9`); the `P` of `M.R.P.` is no longer "packed".
+- **Why:** five photos of real packs (medicine boxes, a bottle) gave no date, or a wrong one.
+- **Files:** `src/services/zoomRead.js` (new), `scanPipeline.js`, `combineResults.js`, `robustRead.js`,
+  `dateParser.js`, `scripts/test-date-parser.mjs`, `scripts/test-scan-logic.mjs`.
+- **Tested:** the five photos in Edge through the real pipeline: expiry 5 of 5 (before: 0), manufacturing
+  date 4 of 5 (on the bottle it is stamped over bold text under a glare; left blank). The same photos
+  tilted 4-6 degrees, dimmed and blurred (20 readings): expiry right in 14, blank in 6, wrong in 0.
+  All `npm run test:*` suites, `test-datecode-model --quick` and the build pass. Clear date photo still
+  1.6 s; small codes 4-6 s (bottle 15 s); a photo without any date 11.6 s (was about 9 s).
+- **Review notes:** a date with little support is left blank or marked "verify", never guessed. The
+  live camera does not zoom (too slow per frame); a captured or uploaded photo does.
+
 ### 2026-12-29 – Inventory dashboard, action center, faster scanning
 
 - **What:** batch number, unit cost, category and barcode per product; management dashboard; Action

@@ -217,6 +217,7 @@ src/
   pages/        Home, Scan, Products, Alerts
   services/     cameraService (getUserMedia), ocrService (Tesseract.js), dateCodeService (model in
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
+                zoomRead (enlarges small date codes),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
                 storageService (cloud database or localStorage), supabaseClient, authService,
@@ -246,6 +247,9 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 - *"The date-code model files are missing"*: `public/models/datecode/` must contain `datecode.onnx`,
   `model.json` and `weights.bin` (they are part of the project; re-export them with
   `training/export_onnx.py` / `training/export.py` if deleted).
+- *Small date codes on a photo of the whole pack*: when no clear expiry date is read, the app enlarges
+  the area around the code and reads it again (a few seconds longer). Holding the camera closer and
+  straight still gives the best result.
 - *Sideways or upside-down photos*: an uploaded or captured photo in which no date is found is read
   again turned by ±10°, ±20°, ±30°, then 90°, −90° and 180°. The live camera only tries the small
   tilts, so hold the pack upright in front of the webcam.

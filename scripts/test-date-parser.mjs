@@ -415,5 +415,25 @@ r = parseText('MFD BB\n2026-01-15\n2027-06-30');
 check('MFD BB header with ISO dates', field(r, 'mfg') === '2026-01-15' && field(r, 'bb') === '2027-06-30',
   [field(r, 'mfg'), field(r, 'bb')]);
 
+// Codes on real packs photographed by the user (2026-12-29)
+console.log('Labels joined to the date, GS1 codes, misread labels');
+const both = (text, mfg, exp) => {
+  const x = parseText(text);
+  check(JSON.stringify(text), field(x, 'mfg') === mfg && field(x, 'exp') === exp, [field(x, 'mfg'), field(x, 'exp')]);
+};
+both('MFG-11/2026\nEXP-10/2028', '2026-11', '2028-10');
+both('MFG.01.01.24\nEXP.31.12.26', '2024-01-01', '2026-12-31');
+both('B(10) S-335\nM(11) 07-26\nE(17) 07-28', '2026-07', '2028-07');
+both('(11)260731(17)280700', '2026-07-31', '2028-07');
+both('Mf9 : 10/25 E%P:09/28', '2025-10', '2028-09');
+both('E4P-10/2028', null, '2028-10');
+check('a code with a dash is not a date', parseText('LOT AB-11/2026').candidates.length === 0);
+check('the P of M.R.P. is not "packed"', parseText('M.R.P. 12.30').candidates.length === 0);
+check('MM.YY without a label is not reported', parseText('03.26').candidates.length === 0);
+check('...except when zooming in, without a role', (() => {
+  const c = parseOcrLines([{ text: '03.26' }], { keepShort: true }).candidates;
+  return c.length === 1;
+})());
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll parser tests passed');
 process.exit(failures ? 1 : 0);

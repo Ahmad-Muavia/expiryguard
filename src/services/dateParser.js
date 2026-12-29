@@ -75,7 +75,18 @@ const LABEL_PATTERNS = [
   // Only accepted when a date follows immediately.
   { type: 'mfg', re: new RegExp(`(?<![A-Z0-9])M(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
   { type: 'exp', re: new RegExp(`(?<![A-Z0-9])E(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
-  { type: 'pkd', re: new RegExp(`(?<![A-Z0-9])P(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  // (not the P of "M.R.P. 12.30")
+  { type: 'pkd', re: new RegExp(`(?<![A-Z0-9])(?<!R\\.?\\s?)P(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  // GS1 codes on medicine packs, with or without a letter: "M(11) 07-26", "E(17) 07-28"
+  // (11 = production, 13 = packaging, 15 = best before, 17 = expiry)
+  { type: 'mfg', re: /(?:(?<![A-Z0-9])M(?:FG)?\.?\s?)?\(11\)(?=\s?[:.-]?\s?\d)/g },
+  { type: 'pkd', re: /(?:(?<![A-Z0-9])P\s?)?\(13\)(?=\s?[:.-]?\s?\d)/g },
+  { type: 'bb', re: /(?:(?<![A-Z0-9])(?:BB?|E)\s?)?\(15\)(?=\s?[:.-]?\s?\d)/g },
+  { type: 'exp', re: /(?:(?<![A-Z0-9])E(?:XP)?\.?\s?)?\(17\)(?=\s?[:.-]?\s?\d)/g },
+  // MFG / EXP with one misread letter ("MF9: 10/25", "E4P-10/2028", "E%P:09/28"): only right
+  // before a date
+  { type: 'mfg', re: new RegExp(`(?<![A-Z0-9])M[FE][GDS03569C](?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
+  { type: 'exp', re: new RegExp(`(?<![A-Z0-9])(?:E(?:[%4XKY][FPRB]P?|P|\\s?XP|%PT)|E?XPP?)(?=${SINGLE_LETTER_DATE_AHEAD})`, 'g') },
 ];
 
 // ---------------------------------------------------------------------------
@@ -146,11 +157,18 @@ function fixLabelDash(text) {
   return text.replace(/(?<![A-Z])([MEP])-(?=\s?\d)/g, '$1 ');
 }
 
+/**
+ * The colon after a label read as a 1: "EXP109/28" is EXP:09/28 (there is no month 109).
+ */
+function fixLabelColon(text) {
+  return text.replace(/((?:XPP?|E[%4]P|EP|M[FE][G9]))1(?=(?:0[1-9]|1[0-2])[/.\-]\d{2}(?!\d))/g, '$1:');
+}
+
 export function normalizeLine(text) {
   // toUpperCase is length-preserving for the characters we care about; guard anyway.
   let up = text.toUpperCase();
   if (up.length !== text.length) up = text.replace(/[a-z]/g, (c) => c.toUpperCase());
-  return fixDateShapes(fixMonthNames(fixDigitRuns(fixLabelDash(normalizeArabicIndic(up)))));
+  return fixLabelColon(fixDateShapes(fixMonthNames(fixDigitRuns(fixLabelDash(normalizeArabicIndic(up))))));
 }
 
 // ---------------------------------------------------------------------------
@@ -274,6 +292,11 @@ const YEAR_END = String.raw`(?!\d|\s?:\s?\d)`;
 // ...nor by a month name: then it is the day of the next date ("18 SEP 18 SEP" is not 18 Sep 2018).
 const NOT_NEXT_DAY = `(?![\\s\\-/.]*${MONTH_RE}(?![A-Z]))`;
 
+// A month/year may not continue a longer code ("12-11/2026", "LOT AB-11/2026"), but the dash after
+// a date label is only punctuation ("MFG-11/2026", also with one letter misread).
+const LABEL_BEFORE_DASH = String.raw`(?<=(?:M[FE][A-Z0-9]|E[A-Z0-9%]?P|XP|PKD|PROD|BBE?|DATE|BY|BEFORE)-)`;
+const NOT_IN_CODE = String.raw`(?:${LABEL_BEFORE_DASH}|(?<![\d/\-])(?<!\d\.))`;
+
 const DATE_PATTERNS = [
   // 1) Full numeric with three parts and the same separator: 12/06/2026, 2026-06-12, 12.06.26
   {
@@ -282,7 +305,8 @@ const DATE_PATTERNS = [
     build(m) {
       // "/2/2/22": a date that starts right after its own separator has lost its first digits
       // (or is OCR noise). Reading the rest would give a wrong date, so it is not read at all.
-      if (m.index > 0 && m.input[m.index - 1] === m[2]) return null;
+      // After a letter it is only the punctuation of the label: "EXP.31.12.26".
+      if (m.index > 0 && m.input[m.index - 1] === m[2] && !/[A-Z]/.test(m.input[m.index - 2] || '')) return null;
       return numericTriple(m[1], m[3], m[4], m[2] === ',' ? '/' : m[2]);
     },
   },
@@ -351,12 +375,12 @@ const DATE_PATTERNS = [
       return { interpretations: [i], note: m[2].length === 2 ? 'Two-digit year assumed (e.g. 26 → 2026).' : null };
     },
   },
-  // 5) MM/YYYY
+  // 5) MM/YYYY (a dash in front is fine after a label: "MFG-11/2026")
   {
     kind: 'numeric-my',
-    re: /(?<![\d/\-])(?<!\d\.)(\d{1,2})\s?([/\-.])\s?(\d{4})(?![/\-.]?\d)/g,
+    re: new RegExp(String.raw`${NOT_IN_CODE}(\d{1,2})\s?([/\-.])\s?(20 \d{2}|\d{4})(?![/\-.]?\d)`, 'g'),
     build(m) {
-      const i = monthInterp(+m[3], +m[1], `MM${m[2]}YYYY`);
+      const i = monthInterp(+m[3].replace(' ', ''), +m[1], `MM${m[2]}YYYY`); // "11/20 26": a gap inside the year
       return i ? { interpretations: [i] } : null;
     },
   },
@@ -366,6 +390,17 @@ const DATE_PATTERNS = [
     re: /(?<![\d/\-])(?<!\d\.)(\d{4})([/\-.])(\d{1,2})(?![/\-.]?\d)/g,
     build(m) {
       const i = monthInterp(+m[1], +m[3], `YYYY${m[2]}MM`);
+      return i ? { interpretations: [i] } : null;
+    },
+  },
+  // 6b) GS1 date after its code: "(17)280731" is year-month-day; day 00 = the month only
+  {
+    kind: 'gs1',
+    re: /(?<=\(1[1357]\)\s?)(\d{2})(\d{2})(\d{2})(?!\d)/g,
+    build(m) {
+      const y = normYear(m[1]);
+      if (!plausibleYear(y)) return null;
+      const i = m[3] === '00' ? monthInterp(y, +m[2], 'YYMM00') : dayInterp(y, +m[2], +m[3], 'YYMMDD');
       return i ? { interpretations: [i] } : null;
     },
   },
@@ -394,7 +429,7 @@ const DATE_PATTERNS = [
   {
     kind: 'numeric-my-short',
     requiresLabel: true,
-    re: /(?<![\d/\-])(?<!\d\.)(\d{1,2})([/\-.])(\d{2})(?![/\-.]?\d)/g,
+    re: new RegExp(String.raw`${NOT_IN_CODE}(\d{1,2})([/\-.])(\d{2})(?![/\-.]?\d)`, 'g'),
     build(m) {
       const i = monthInterp(normYear(m[3]), +m[1], `MM${m[2]}YY`);
       // a price such as "83.05" read as "3.05" is not March 2005: the year must be plausible
@@ -583,7 +618,11 @@ function olderOf(a, b) {
 // ---------------------------------------------------------------------------
 // Main entry point
 // ---------------------------------------------------------------------------
-export function parseOcrLines(ocrLines, { overallConfidence = null, today = null } = {}) {
+/**
+ * keepShort: also return "03.26" (MM.YY) when no label is next to it, without giving it a role.
+ * Used when zooming in, where the label may be outside the window (see zoomRead.js).
+ */
+export function parseOcrLines(ocrLines, { overallConfidence = null, today = null, keepShort = false } = {}) {
   parseToday = today ? new Date(today) : new Date();
   const lines = prepareLines(ocrLines);
   const warnings = [];
@@ -727,7 +766,8 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
 
       // A bare digit code alone on its line ("71026" under a smudged "M") is still a date.
       const wholeLine = !!d.wholeLineOk && line.norm.trim() === d.raw;
-      if (d.requiresLabel && !label && !wholeLine) return;
+      const short = keepShort && d.kind === 'numeric-my-short';
+      if (d.requiresLabel && !label && !wholeLine && !short) return;
       if (d.sameLineLabel && labelSource !== 'same line') {
         const columnLayout = labelSource && (labelSource.includes('column order') || labelSource.includes('row order') || labelSource.includes('aligned'));
         if (columnLayout) { /* column association is reliable enough */ }
@@ -763,6 +803,7 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
         interpretations: d.interpretations,
         ambiguous: !!d.ambiguous,
         numericOrder: d.numericOrder || null,
+        bbox: unionBox(words),
         yearAssumed: !!d.yearAssumed,
         selected: d.ambiguous ? null : 0,
         resolvedBy: null,
@@ -996,6 +1037,7 @@ export function parseOcrLines(ocrLines, { overallConfidence = null, today = null
   return {
     candidates,
     fields,
+    labelTypes: [...new Set(perLine.flatMap((p) => p.labels.map((l) => l.type)))],
     productNameGuess: (names[0] && names[0].text) || '',
     productNameSuggestions: names,
     warnings,

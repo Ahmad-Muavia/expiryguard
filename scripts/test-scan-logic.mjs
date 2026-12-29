@@ -10,6 +10,9 @@ import { parseText } from '../src/services/dateParser.js';
 import { rotateGray, mapResultBoxes } from '../src/ml/imageTransforms.js';
 import { enlargeIfSmall, createAngleCycle } from '../src/services/robustRead.js';
 
+import { zoomBoxes, zoomWindows, voteDates } from '../src/services/zoomRead.js';
+import { needsZoom } from '../src/services/combineResults.js';
+
 let failed = 0;
 function check(name, ok, got) {
   if (!ok) failed++;
@@ -105,6 +108,43 @@ console.log('Tilted / small pictures');
   check('live: a miss tries the next angle', cyc.update(false) === -10);
   check('live: an angle that finds dates is kept', cyc.update(true) === -10 && cyc.update(false) === -10);
   check('live: ...until it misses twice', cyc.update(false) === 10);
+}
+
+console.log('Zooming in on the date code');
+{
+  const W = 900;
+  const H = 1200;
+  const boxes = zoomBoxes([line('EXP:', 600, 20), line('Tasty snack', 100, 60)], W, H);
+  check('looks at the label, not at other text', boxes.length === 1 && boxes[0].y0 < 600 && boxes[0].y1 > 620 && boxes[0].y0 > 400, boxes);
+  check('nothing date-like, no zoom', zoomBoxes([line('Tasty snack', 100, 60)], W, H).length === 0);
+  check('windows stay inside the photo', zoomWindows(boxes[0], W, H).every((w) => w.x0 >= 0 && w.y0 >= 0 && w.x1 <= W && w.y1 <= H));
+
+  // a window at (x, y); lines given in window pixels (scale 1), 20 px high text
+  const win = (lines, x = 100, y = 500) => ({ win: { x0: x, y0: y, x1: x + 400, y1: y + 100, unit: 20, scale: 1 }, lines });
+  const word = (text, x, y, conf = 98) => ({ text, confidence: conf, bbox: { x0: x, y0: y, x1: x + text.length * 10, y1: y + 20 }, words: [{ text, confidence: conf, bbox: { x0: x, y0: y, x1: x + text.length * 10, y1: y + 20 } }] });
+  const texts = (r) => r.lines.map((l) => l.text).join(' | ');
+
+  const good = win([word('MFG-11/2026', 60, 10), word('EXP-10/2028', 60, 40)]);
+  let r = voteDates([good, good], W, H);
+  check('two windows agree: accepted', r.solid && texts(r) === 'MFG: 11/2026 | EXP: 10/2028', texts(r));
+  r = voteDates([good, good, win([word('EXP-10/2022', 60, 40, 70)])], W, H);
+  check('a misreading at the same place is outvoted', /10\/2028/.test(texts(r)) && !/2022/.test(texts(r)), texts(r));
+  r = voteDates([good, win([word('1/2026', 0, 10)])], W, H);
+  check('a date cut off by the window is ignored', /11\/2026/.test(texts(r)), texts(r));
+  r = voteDates([win([word('MFG.:', 30, 10), word('EXP.:', 30, 45)]), win([word('03.26', 200, 12), word('05.27', 200, 40)]), win([word('03.26', 200, 12), word('05.27', 200, 40)])], W, H);
+  check('values in their own column: earlier = MFG, later = EXP', texts(r) === 'MFG: 03.26 | EXP: 05.27', texts(r));
+  check('...marked as uncertain', r.lines.every((l) => l.confidence <= 60), r.lines.map((l) => l.confidence));
+  r = voteDates([win([word('03.26', 200, 12), word('05.27', 200, 40)])], W, H);
+  check('numbers without any label on the pack are not taken for dates', r.lines.length === 0, texts(r));
+  r = voteDates([win([word('EXP.31.12.26', 60, 40), word('MFG:', 60, 10)]), win([word('EXP.31.12.26', 60, 40), word('12.26', 200, 80)])], W, H);
+  check('a piece of the expiry date is not the manufacturing date', texts(r) === 'EXP: 31.12.26', texts(r));
+
+  check('zoom when no expiry date was read', needsZoom(parseText('MFG 01/2026')));
+  check('no zoom when both dates are clear', !needsZoom(parseText('MFG 01/2026 EXP 01/2028')));
+  const tess = { mode: 'normal', confidence: 40, lines: [word('EXP-10/2022', 60, 40, 0)], text: 'EXP-10/2022' };
+  const c = combineResults([tess], { zoom: voteDates([good, good], W, H) });
+  const v = (k) => c.parsed.candidates.find((x) => x.id === c.parsed.fields[k])?.interpretations[0].value;
+  check('zoomed dates replace a doubtful first reading', v('exp') === '2028-10' && v('mfg') === '2026-11', c.parsed.fields);
 }
 
 console.log(failed ? `\n${failed} test(s) failed` : '\nAll scan-logic tests passed');
