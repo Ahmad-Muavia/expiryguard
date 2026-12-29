@@ -1,16 +1,22 @@
-# ExpiryGuard – Smart Product Expiry Tracking
+# ExpiryGuard: retail inventory and expiry loss prevention
 
-A local, browser-based prototype. Show a product to your laptop webcam and ExpiryGuard finds the
-date code by itself, reads the **product name** and the **manufacturing / expiry / best-before
-dates** from the same picture, and opens a review page where you confirm or correct them before
-saving. Reading the picture happens entirely on your laptop.
+ExpiryGuard follows every batch of a store from the delivery to the sale, and warns before stock expires.
+A neural network trained for this project reads the printed dates from the camera picture, so nobody has
+to type them.
 
-| Version | Where products are saved |
+- **Inventory Operator:** scans deliveries: barcode, then expiry date.
+- **Shelf Staff:** puts stock on the shelf, records sales, carries out tasks.
+- **Management:** approves discounts, returns and disposals; sees stock, sales, losses and reports.
+
+Everybody has an own account and works on the same SQL Server database. How it works inside:
+[technical documentation](docs/PLATFORM.md).
+
+| Version | What it is |
 |---|---|
-| **Main version:** `npm run dev` on http://localhost:5173 | SQL Server on this computer, visible in SSMS ([SQL Server](#sql-server-ssms)) |
-| **Online demo:** https://expiry-guard-dusky.vercel.app | only in the browser of whoever opens it |
+| **Full platform:** `npm run dev`, http://localhost:5173 | accounts, roles, SQL Server ([setup](#sql-server-ssms)) |
+| **Website:** https://expiry-guard-dusky.vercel.app | the scanner and a simple dashboard for one person; products stay in that browser |
 
-Both run the same code from `main`, so the pages and the dashboard are the same.
+**The scanner**
 
 - **Whole-product pictures:** no cropping needed. Every block of text in the photo is found
   and read separately, the small date code as well as the large product name.
@@ -29,10 +35,11 @@ Both run the same code from `main`, so the pages and the dashboard are the same.
 
 ## 1. Requirements
 
-- **Node.js 18 or newer** (LTS recommended): download from https://nodejs.org and install with default options.
+- **Node.js 22 or newer** (LTS recommended): download from https://nodejs.org and install with default options.
   Check with `node -v` and `npm -v` in a new terminal.
 - A recent **Chrome, Edge or Firefox**.
 - A webcam (built-in or USB).
+- For the full platform: Windows with SQL Server (Express is enough) and *ODBC Driver 18 for SQL Server*.
 
 ## 2. Install and run
 
@@ -46,13 +53,15 @@ Other commands:
 
 ```bash
 npm run build        # production build into dist/
-npm run preview      # serve the production build
+npm start            # the full platform from dist/, without Vite, on http://localhost:8080
+npm run demo:reset   # fill the demo store again (about a minute)
 npm test             # all tests below (the model test takes ~6 min with the generated test sets, see section 8)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
 npm run test:stock     # same product or not, deliveries, sales over batches, category analysis
 npm run test:inventory # dashboard numbers, CSV export, stock actions
 npm run test:storage # browser storage, as used by the online demo
-npm run test:sqlserver # SQL Server storage (uses a temporary database)
+npm run test:rules   # FEFO, recommendations, permissions
+npm run test:platform # the whole server on SQL Server (uses temporary databases)
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
 npm run test:model   # model parity (JS + ONNX vs PyTorch) + end-to-end accuracy on held-out images
 npm run compare:engines  # Tesseract vs trained model vs Auto (dates and product names)
@@ -75,7 +84,10 @@ an unknown barcode in Open Food Facts needs the internet.
 4. Windows: also check *Settings → Privacy & security → Camera* → "Camera access" and
    "Let desktop apps access your camera" are **On** and your browser is allowed.
 
-## 4. How to use (demo flow)
+## 4. How to scan
+
+In the full platform this is **Receive stock** of the Inventory Operator, with a longer form (cartons, cost,
+price, supplier, place). The steps below use the names of the website.
 
 1. **Dashboard → Scan product**. The camera starts and the model loads (a second or two).
 2. **Show the product.** Hold the whole product in view, with the side that has the date code facing
@@ -103,6 +115,8 @@ an unknown barcode in Open Food Facts needs the internet.
    A handheld barcode scanner works too: click the barcode box on the scan page and scan.
 
 ## 5. Features
+
+The website and the scanner. For the platform see the [technical documentation](docs/PLATFORM.md).
 
 | Area | What it does |
 |---|---|
@@ -140,33 +154,25 @@ not read as dates.
 
 ### SQL Server (SSMS)
 
-For a Windows PC with SQL Server. Without it the app uses browser storage. Every product you save goes into a SQL Server table that
-you can open in SQL Server Management Studio.
+1. Copy `.env.example` to `.env.local`. `SQLSERVER_HOST=localhost` is the default instance; use
+   `localhost\NAME` for a named one. ExpiryGuard signs in with your Windows login, without a password.
+2. Run `npm run dev`. The databases and tables are created on first use.
+3. **Set up your store:** the first page asks for the store and your management account. Add the other
+   employees under *Employees*; each chooses an own password at the first sign-in.
+4. **Records of the earlier version** (table `dbo.Products`, or saved in the browser): *Settings* offers to
+   copy them, with a backup to download. The originals are not changed.
 
-1. In `.env.local` in the project folder (copy `.env.example` if it does not exist), set:
-   ```
-   SQLSERVER_HOST=localhost
-   SQLSERVER_DATABASE=ExpiryGuard
-   ```
-   Use `localhost\NAME` for a named instance. It signs in with your Windows login (no password), through
-   *ODBC Driver 18 for SQL Server*.
-2. Restart `npm run dev`. The database and the `Products` table are created on first use.
-3. In SSMS, connect to the same server with *Windows Authentication* and run:
-   ```sql
-   SELECT ProductName, Quantity, MfgDate, ExpiryDate, DaysRemaining, Status
-   FROM ExpiryGuard.dbo.Products ORDER BY DaysRemaining;
-   ```
+**Demo store:** run `npm run demo:reset` once, then choose *Try the demo store* on the sign-in page. It has two
+months of invented data in its own database, `ExpiryGuardDemo`. Users `operator`, `shelf`, `shelf2` and `manager`,
+password `expiry-demo-1`. Run the command again to start over.
 
-`DaysRemaining` and `Status` are calculated by SQL Server from today's date whenever the table is read.
-Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring Soon** (8–30), **Safe**
-(over 30) or **Unknown** (no date), as in the app. `StockCost` is quantity x unit cost, and
-`dbo.StockActions` lists what was sold, removed, returned or received.
+In SSMS:
 
-- Edits and deletions in the app change the table; changes made in SSMS show after reloading the app.
-- Products saved in this browser before are offered once: **Copy to SQL Server**.
-- Photos of the products are not saved.
-- It works only on this computer with `npm run dev` or `npm run preview`, not on the Vercel site.
-- Tests: `npm run test:sqlserver` (uses a temporary database). Table: `database/sqlserver-schema.sql`.
+```sql
+SELECT * FROM ExpiryGuard.store.CurrentStock ORDER BY DaysRemaining;
+```
+
+Change stock only in the app: it keeps quantities, history and money consistent.
 
 ## 6. Project structure
 
@@ -181,7 +187,7 @@ src/
                 liveReader (reads the camera pictures one after another),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
-                storageService (SQL Server or localStorage), sqlServerClient,
+                storageService (the browser-only version),
                 inventoryAnalytics (dashboard numbers), categoryAnalysis, barcodeService,
                 catalogue (which batches are the same product), stockService (deliveries, sales, product list),
                 reminderService, notificationService
@@ -191,8 +197,10 @@ src/
                 dateCodeReader.js (regions -> lines -> model -> words with boxes),
                 ortEngine.js (ONNX Runtime inference), convnet.js (plain-JS inference, fallback),
                 dateCode.worker.js (Web Worker)
-server/         sqlServerPlugin (local API of npm run dev), sqlServer (the queries)
-database/       sqlserver-schema.sql (run by the app on first use)
+  platform/     the pages of the full platform: menu, one file per page, tables, charts, export
+shared/         platform.js: roles, FEFO, recommendations (used by server and pages)
+server/         api.js (addresses, permissions), db.js, services/ (stock, tasks, reports...), demo.js
+database/       migrations/ (run by the server on first use)
 public/models/datecode/   trained model: datecode.onnx (8-bit, for ONNX Runtime) + model.json/weights.bin
                 (32-bit, for the JS engine)
 scripts/        copy-tesseract-assets.mjs (postinstall: Tesseract + ONNX Runtime files),
@@ -237,9 +245,9 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 - If reading fails completely, use **Enter details manually**.
 
 **Data**
-- The footer of every page says where products are saved. If it does not say *SQL Server* on
-  localhost, check `SQLSERVER_HOST` in `.env.local`, that the *SQL Server* service is running, and
-  restart `npm run dev`.
+- *No sign-in page on localhost*: check `SQLSERVER_HOST` in `.env.local`, then restart `npm run dev`.
+- *"The database cannot be reached"*: start the *SQL Server* service (Windows: Services), then try again.
+- *Forgotten password*: management sets a new first password under *Employees*.
 - In the online demo products are stored in that browser only. Clearing site data or using a private
   window removes them, and other browsers will not see them.
 

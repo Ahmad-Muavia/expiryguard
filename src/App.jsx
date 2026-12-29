@@ -4,8 +4,7 @@ import Scan from './pages/Scan.jsx';
 import Products from './pages/Products.jsx';
 import Alerts from './pages/Alerts.jsx';
 import Analysis from './pages/Analysis.jsx';
-import { loadProducts, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
-import { isSqlServerActive } from './services/sqlServerClient.js';
+import { loadProducts } from './services/storageService.js';
 import { getAlerts } from './services/reminderService.js';
 import { runReminderCheck } from './services/notificationService.js';
 
@@ -23,16 +22,12 @@ function readHash() {
   return { page: PAGES.some((p) => p.key === page) ? page : 'home', param };
 }
 
+/** The browser-only version: one user, records in this browser. Shown where there is no server (main.jsx). */
 export default function App() {
-  // Fixed before the first render (main.jsx).
-  const sqlServer = isSqlServerActive();
   const [route, setRoute] = useState(readHash);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true); // until the first answer, "no products" is not known
   const [loadError, setLoadError] = useState('');
-  const [importCount, setImportCount] = useState(0);
-  const [importMsg, setImportMsg] = useState('');
-  const [importing, setImporting] = useState(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -45,10 +40,7 @@ export default function App() {
     }
   }, []);
 
-  useEffect(() => {
-    setImportCount(localProductsToImport().length);
-    refresh();
-  }, [refresh]);
+  useEffect(() => { refresh(); }, [refresh]);
 
   useEffect(() => {
     const onHash = () => setRoute(readHash());
@@ -67,21 +59,6 @@ export default function App() {
   }, [products]);
 
   const alertCount = useMemo(() => getAlerts(products).length, [products]);
-
-  const runImport = async () => {
-    setImporting(true);
-    try {
-      const n = await importLocalProducts();
-      setImportCount(0);
-      setImportMsg(`${n} product${n === 1 ? '' : 's'} copied to SQL Server. The copy in this browser is kept as a backup.`);
-      await refresh();
-    } catch (err) {
-      setImportMsg('');
-      setLoadError(err.message);
-    } finally {
-      setImporting(false);
-    }
-  };
 
   let page;
   switch (route.page) {
@@ -124,22 +101,10 @@ export default function App() {
             {loadError} <button className="btn btn-link btn-sm" onClick={refresh}>Try again</button>
           </div>
         )}
-        {importCount > 0 && (
-          <div className="notice notice-warn import-offer">
-            {importCount} product{importCount === 1 ? ' is' : 's are'} saved in this browser from before. Copy{' '}
-            {importCount === 1 ? 'it' : 'them'} to SQL Server?{' '}
-            <button className="btn btn-primary btn-sm" disabled={importing} onClick={runImport}>
-              {importing ? 'Copying…' : 'Copy to SQL Server'}
-            </button>{' '}
-            <button className="btn btn-link btn-sm" onClick={() => { dismissImport(); setImportCount(0); }}>Not now</button>
-          </div>
-        )}
-        {importMsg && <div className="notice notice-ok">{importMsg}</div>}
         {loading ? <p className="muted">Loading…</p> : loadError && !products.length ? null : page}
       </main>
       <footer className="footer">
-        ExpiryGuard prototype ·{' '}
-        {sqlServer ? 'data is saved in SQL Server on this computer' : 'data is stored only in this browser (localStorage)'}
+        ExpiryGuard · data is stored only in this browser
       </footer>
     </div>
   );

@@ -95,7 +95,7 @@ const COLUMNS = {
 };
 export const PRODUCT_LIST_TEMPLATE = '\uFEFFName,Barcode,Carton barcode,Category,Units per carton,Unit cost\r\nSoya Sauce 300ml,8961234567890,,Grocery,20,320\r\n';
 
-function parseCsv(text) {
+export function parseCsv(text) {
   const src = text.replace(/^\uFEFF/, '');
   const first = src.split(/\r?\n/, 1)[0];
   const sep = [',', ';', '\t'].sort((a, b) => first.split(b).length - first.split(a).length)[0];
@@ -118,18 +118,26 @@ function parseCsv(text) {
   return rows.filter((r) => r.some(Boolean));
 }
 
-/** Add products without stock, so later scans only need the date and cartons. */
-export async function importProductList(text) {
+/** The rows of a product list: [{ name, barcode, cartonBarcode, category, unitsPerCarton, unitCost, price }], '' where missing. */
+export function parseProductList(text) {
   const [head = [], ...rows] = parseCsv(text);
   const index = {};
-  for (const [field, re] of Object.entries(COLUMNS)) index[field] = head.findIndex((h) => re.test(h.toLowerCase().replace(/[_\s]+/g, ' ')));
+  for (const [field, re] of Object.entries({ ...COLUMNS, brand: /^brand$/, price: /^(selling ?|unit ?)?price$/ })) index[field] = head.findIndex((h) => re.test(h.toLowerCase().replace(/[_\s]+/g, ' ')));
   if (index.name < 0) throw new Error('The first row must contain a "Name" column. Download the example to see the layout.');
-  const products = await loadProducts();
-  const result = { added: 0, known: 0, errors: [] };
-  for (const [i, row] of rows.entries()) {
+  return rows.map((row) => {
     const v = Object.fromEntries(Object.entries(index).map(([f, at]) => [f, at < 0 ? '' : row[at] || '']));
     v.category = CATEGORIES.find((c) => c.toLowerCase() === v.category.toLowerCase()) || v.category;
-    v.unitCost = v.unitCost.replace(/^rs\.?\s*/i, '').replace(/,/g, '');
+    for (const f of ['unitCost', 'price']) v[f] = v[f].replace(/^rs\.?\s*/i, '').replace(/,/g, '');
+    return v;
+  });
+}
+
+/** Add products without stock, so later scans only need the date and cartons. */
+export async function importProductList(text) {
+  const rows = parseProductList(text);
+  const products = await loadProducts();
+  const result = { added: 0, known: 0, errors: [] };
+  for (const [i, v] of rows.entries()) {
     if (/e\+/i.test(v.barcode + v.cartonBarcode)) {
       result.errors.push(`Row ${i + 2}: Excel shortened the barcode. Format that column as Text and save again.`);
       continue;
