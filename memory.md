@@ -35,6 +35,12 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Viva guide
+
+- **What:** `docs/ExpiryGuard_Viva_Guide.pdf` (source `docs/viva/guide.html`): technology, models, rules, demo script,
+  questions and answers. The model of the app was measured again; README section 8 now describes version 5.
+- **Why:** requested.
+
 ### 2026-12-29 – Retail platform: accounts, roles, central database
 
 - **What:** the app on localhost is now a store platform with three roles, batches in warehouse, shelf and

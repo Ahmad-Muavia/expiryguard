@@ -9,7 +9,7 @@ to type them.
 - **Management:** approves discounts, returns and disposals; sees stock, sales, losses and reports.
 
 Everybody has an own account and works on the same SQL Server database. How it works inside:
-[technical documentation](docs/PLATFORM.md).
+[technical documentation](docs/PLATFORM.md). For the viva: [technology and viva guide](docs/ExpiryGuard_Viva_Guide.pdf).
 
 | Version | What it is |
 |---|---|
@@ -284,8 +284,7 @@ generated (`training/synth.py`, `training/textgen.py`):
 A fully convolutional CTC line recogniser (`training/model.py`, about 0.74 M parameters):
 32-px-high line image → 9 convolution layers → one character distribution per 2 pixel columns
 → CTC decoding. The browser uses a version with 8-bit weights (`training/quantize_onnx.py`): 0.8 MB
-instead of 3 MB and about 1.6x faster, with the same accuracy (character error 4.9% on dotted and
-1.8% on solid print, before and after). Text lines are found first by classical image processing
+instead of 3 MB and about 1.6x faster, with almost the same accuracy (see *Results*). Text lines are found first by classical image processing
 (`src/ml/lineDetector.js`, top-hat ink map + deskew + projection profile). When two lines may
 be printed very close together, both "one line" and "two lines" are recognised and the model's
 confidence decides.
@@ -344,11 +343,13 @@ The **product name** comes from the largest text on the pack
 ```bash
 cd training
 py -m pip install -r requirements.txt       # on this laptop: py -3.14 (Python 3.14 has the packages)
-py train.py --steps 4000 --out runs/v1        # stopped at step 1250 (checkpoint runs/v1/last.pt)
+py train.py --steps 4000 --out runs/v1        # stopped at step 1250
 py train.py --init runs/v1/last.pt --steps 3000 --lr 1.5e-3 --out runs/v2   # fine-tune, ~2.5 h on CPU
-py evaluate.py runs/v2/best.pt                       # held-out synthetic lines (unseen seeds)
-py export.py runs/v2/best.pt ../public/models/datecode
-py export_onnx.py runs/v2/best.pt datecode_float.onnx                        # 32-bit ONNX model
+# v3: further fine-tuning; v4: 1500 steps from v3 with short and widely spaced codes (worse on real photos, not used)
+py train.py --init runs/v4/best.pt --steps 1000 --lr 8e-4 --out runs/v5     # the version in the app
+py evaluate.py runs/v5/best.pt                       # held-out synthetic lines (unseen seeds)
+py export.py runs/v5/best.pt ../public/models/datecode
+py export_onnx.py runs/v5/best.pt datecode_float.onnx                        # 32-bit ONNX model
 py quantize_onnx.py datecode_float.onnx ../public/models/datecode/datecode.onnx   # 8-bit, used by the app
 py make_testset.py                                   # held-out close-ups of date codes
 py make_fullscenes.py                                # held-out whole-product photos
@@ -368,15 +369,15 @@ Test data:
 
 ### Results
 
-Training: 4,000 steps in total (1,250 + 3,000 fine-tuning) × ~64 freshly generated images,
-about 4.5 hours on a laptop CPU. Final validation character error rate: 4.3%.
+The app uses version 5; each version was fine-tuned from the one before. Validation character error rate: 3.9%.
 
-**Held-out synthetic lines** (`py evaluate.py`, 1,500 lines per style, unseen seeds):
+**Held-out synthetic lines** (1,500 lines per style, seeds of `evaluate.py`, measured on 2026-12-29 with the 8-bit
+model of the app; the 32-bit version differs by 0.1 points or less in character errors):
 
 | Print | Character error rate | Lines read exactly | Lines whose dates are read exactly |
 |---|---|---|---|
-| Dot-matrix / inkjet | 4.9% | 60.3% | 76.7% |
-| Solid | 1.8% | 79.7% | 91.7% |
+| Dot-matrix / inkjet | 5.8% | 57.9% | 79.0% |
+| Solid | 1.9% | 81.3% | 92.4% |
 
 **End to end** (`npm run test:model` / `npm run compare:engines`): finding text → OCR → date
 parser, scored against the true dates. "Usable" = the correct date is selected, or offered for the

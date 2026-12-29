@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<!-- Source of docs/ExpiryGuard_Viva_Guide.pdf. Print it to PDF from Edge or Chrome (A4). -->
+<html lang="en"><head><meta charset="utf-8"><title>ExpiryGuard: technology and viva guide</title>
+<style>
+@page { size: A4; margin: 17mm 16mm 18mm; }
+* { box-sizing: border-box; }
+body { font: 10.2pt/1.45 "Segoe UI", Arial, sans-serif; color: #1d2624; margin: 0; }
+h1 { font-size: 27pt; margin: 0 0 4pt; }
+h2 { font-size: 16pt; margin: 0 0 7pt; padding-bottom: 4pt; border-bottom: 1.5pt solid #1c7a4d; break-after: avoid; }
+section { break-before: page; } section.flow { break-before: auto; margin-top: 18pt; }
+h3 { font-size: 11.7pt; margin: 12pt 0 4pt; break-after: avoid; }
+p { margin: 0 0 6pt; } ul, ol { margin: 0 0 7pt; padding-left: 16pt; } li { margin-bottom: 2.5pt; }
+table { width: 100%; border-collapse: collapse; margin: 4pt 0 9pt; font-size: 9.2pt; }
+th { text-align: left; background: #e8f1ec; font-weight: 600; } th, td { padding: 3.6pt 6pt; border: .6pt solid #cfd8d4; vertical-align: top; }
+tr, .qa, .box, figure { break-inside: avoid; } td.n, th.n { text-align: right; white-space: nowrap; } td:first-child { font-weight: 600; } thead { display: table-header-group; }
+.box { background: #f3f8f5; border-left: 3pt solid #1c7a4d; padding: 7pt 10pt; margin: 6pt 0 10pt; } .warn { background: #fdf6e6; border-color: #d9a514; } .box > :last-child { margin-bottom: 0; }
+.qa { margin-bottom: 7.5pt; } .qa b { display: block; margin-bottom: 1pt; } .qa p { margin: 0; }
+figure { margin: 6pt 0 10pt; } figure img { width: 100%; border: .6pt solid #cfd8d4; display: block; } figcaption { font-size: 8.8pt; color: #56625e; margin-top: 3pt; }
+code { font: 9pt Consolas, monospace; background: #eef2f0; padding: 0 2.5pt; }
+.chain { display: flex; align-items: stretch; gap: 13pt; margin: 6pt 0 10pt; break-inside: avoid; } .chain div { flex: 1; border: .8pt solid #9db5aa; padding: 5pt 6pt; font-size: 8.7pt; line-height: 1.32; position: relative; background: #fff; } .chain div b { display: block; } .chain div + div::before { content: "\2192"; position: absolute; left: -12pt; top: 35%; font-size: 11pt; color: #1c7a4d; }
+.sub { color: #56625e; font-size: 12pt; margin-bottom: 14pt; } .two { display: grid; grid-template-columns: 1fr 1fr; gap: 14pt; }
+.toc td { border-width: 0 0 .6pt; font-weight: 400; }
+</style></head><body>
+
+<h1>ExpiryGuard</h1>
+<p class="sub">Technology used, how it works, and preparation for the viva</p>
+<p>ExpiryGuard is a retail inventory system that prevents losses from expired products. A neural network trained for this project reads the printed dates from a camera picture. The system then follows each batch from the warehouse to the shelf and the sale, and warns the store in time.</p>
+<figure><img src="bottle.jpg" alt="Dot-matrix date code on a bottle"><figcaption>The core problem: a real dot-matrix code. Tesseract reads none of the four dates in our two pictures of this bottle. Our model reads all four.</figcaption></figure>
+<h3>The project in numbers</h3>
+<table>
+<tr><td>Our model</td><td>DateCodeNet: a convolutional network with CTC, 738,204 parameters, 0.8 MB in the browser</td></tr>
+<tr><td>Dates usable in close-up photos</td><td>88.8% with our model, 30.3% with Tesseract (376 dates, synthetic photos)</td></tr>
+<tr><td>Dates usable in whole-product photos</td><td>86.5% with our model, 12.1% with Tesseract (141 dates, synthetic photos)</td></tr>
+<tr><td>Time until the dates appear</td><td>1.6 seconds on average for five real photos on our laptop</td></tr>
+<tr><td>Platform</td><td>3 roles, 28 database tables, about 50 API operations, 130 server checks on real SQL Server</td></tr>
+</table>
+<h3>Contents</h3>
+<table class="toc">
+<tr><td>1. How to introduce the project</td><td>7. Database, API and security</td></tr>
+<tr><td>2. Technology stack</td><td>8. Testing</td></tr>
+<tr><td>3. Architecture</td><td>9. Limits and future work</td></tr>
+<tr><td>4. The models</td><td>10. Demo script</td></tr>
+<tr><td>5. From photo to date</td><td>11. Viva questions and answers</td></tr>
+<tr><td>6. Business rules, with examples</td><td>12. Last-minute sheet</td></tr>
+</table>
+
+<section><h2>1. How to introduce the project</h2>
+<h3>In 30 seconds</h3>
+<div class="box"><p>“Stores lose money because products expire unnoticed. The dates are printed on the pack, often in dots that normal OCR cannot read, so nobody enters them. We trained our own small neural network that reads these codes from the camera, inside the browser. Around it we built an inventory system with three roles. It knows how much of each batch is in the warehouse and on the shelf, estimates what will not sell in time, and suggests a discount or a return before the loss happens.”</p></div>
+<h3>In 2 minutes: five points</h3>
+<ol>
+<li><b>Problem.</b> Barcodes identify a product, but the usual retail barcode holds no expiry date. Staff must check dates by hand.</li>
+<li><b>Machine learning.</b> No public dataset of Pakistani dot-matrix codes existed, so we wrote a generator that makes realistic training images, and trained DateCodeNet on them.</li>
+<li><b>Scanning.</b> The program finds the text on the whole pack, reads it, recognises which date is the expiry date, and asks a person to confirm.</li>
+<li><b>Store platform.</b> Operator receives, shelf staff place and sell, management decides. All work on one SQL Server database.</li>
+<li><b>Result.</b> The manager sees the money at risk and the real loss, and each suggestion shows its reason.</li>
+</ol>
+<h3>The three roles</h3>
+<table><thead><tr><th>Role</th><th>Does</th><th>Cannot do</th></tr></thead>
+<tr><td>Inventory Operator</td><td>Scans deliveries, registers products and batches, corrects batches</td><td>Sell, move to the shelf, approve</td></tr>
+<tr><td>Shelf Staff</td><td>Places stock, records sales, carries out tasks, reports damage and wrong counts</td><td>See purchase costs, approve</td></tr>
+<tr><td>Management</td><td>Approves discounts, returns and disposals; reports, employees, settings</td><td>Receive or move stock directly, so every movement has a responsible person</td></tr></table>
+<figure style="width:66%"><img src="manager.jpg" alt="Management dashboard"><figcaption>Management dashboard of the demo store. Every figure is calculated from the database and opens the records behind it.</figcaption></figure>
+</section>
+
+<section><h2>2. Technology stack</h2>
+<h3>Frontend (what runs in the browser)</h3>
+<table><thead><tr><th style="width:23%">Technology</th><th style="width:36%">Used for</th><th>Why this one</th></tr></thead>
+<tr><td>React 18.3</td><td>All pages, built from components</td><td>The page follows the data; parts are reused, e.g. the scanner in both versions</td></tr>
+<tr><td>Vite 8.4</td><td>Development server and production build</td><td>Starts fast, needs little configuration, splits the code into small files</td></tr>
+<tr><td>JavaScript, HTML, CSS</td><td>All browser code, own styling</td><td>No UI library; charts are our own SVG and HTML</td></tr>
+<tr><td>getUserMedia, Canvas</td><td>Camera and pixel access</td><td>Built into the browser</td></tr>
+<tr><td>Web Workers</td><td>Run the model in up to four background threads</td><td>The page and camera picture do not freeze</td></tr>
+<tr><td>WebAssembly</td><td>Fast image filter, ONNX Runtime, Tesseract, barcode engine</td><td>Much faster than normal JavaScript for number work</td></tr></table>
+<h3>Recognition</h3>
+<table><thead><tr><th style="width:23%">Technology</th><th style="width:36%">Used for</th><th>Why this one</th></tr></thead>
+<tr><td>DateCodeNet (ours)</td><td>Dates and other text, above all dotted print</td><td>General OCR fails on dot-matrix codes</td></tr>
+<tr><td>ONNX Runtime Web 1.31</td><td>Runs DateCodeNet in the browser</td><td>Free, fast, and pictures stay on the device</td></tr>
+<tr><td>Tesseract.js 5.1</td><td>Second engine, helps with product names</td><td>Ready-made OCR for normal fonts</td></tr>
+<tr><td>barcode-detector 3.2 (ZXing)</td><td>Reads barcodes from the camera</td><td>Works in every browser and offline</td></tr>
+<tr><td>Open Food Facts</td><td>Suggests a name for an unknown barcode</td><td>Free online database; optional</td></tr></table>
+<h3>Machine-learning training (Python, on the laptop)</h3>
+<table><thead><tr><th style="width:23%">Technology</th><th>Used for</th></tr></thead>
+<tr><td>Python 3.14, PyTorch 2</td><td>Define and train the network with CTC loss, on the CPU</td></tr>
+<tr><td>OpenCV, NumPy, Pillow, scikit-image</td><td>Generate the training images: fonts, dots, blur, glare, curvature, noise</td></tr>
+<tr><td>ONNX, onnxruntime</td><td>Export the model, compare it with PyTorch, store it with 8-bit weights</td></tr></table>
+<h3>Backend and database</h3>
+<table><thead><tr><th style="width:23%">Technology</th><th style="width:36%">Used for</th><th>Why this one</th></tr></thead>
+<tr><td>Node.js 26</td><td>Server with our own JSON API</td><td>Same language as the frontend, so rules can be shared. No Express: Node's own HTTP module was enough</td></tr>
+<tr><td>SQL Server 2025</td><td>Central database</td><td>Transactions, constraints and triggers protect the stock figures</td></tr>
+<tr><td>SSMS</td><td>View and back up the database</td><td>The standard tool; it is not the database itself</td></tr>
+<tr><td>msnodesqlv8 6.3, ODBC 18</td><td>Connect Node to SQL Server</td><td>Uses the Windows login, so no database password is stored</td></tr></table>
+<h3>Tools and deployment</h3>
+<table><tr><td style="width:23%">Git, GitHub</td><td>Versions of the code</td></tr><tr><td>Vercel</td><td>Hosts the public website: the scanner and a simple single-user version that stores data in the browser</td></tr><tr><td>Playwright with Microsoft Edge</td><td>Browser tests of whole workflows</td></tr></table>
+</section>
+
+<section><h2>3. Architecture</h2>
+<div class="chain"><div><b>1. Browser</b>React pages. Camera, date model and OCR run here. The picture is read on the device.</div><div><b>2. Node.js server</b>Checks login, role and input. Contains the stock rules. Runs the expiry check every hour.</div><div><b>3. SQL Server</b>One database for the whole store. Demo data is in a second, separate database.</div></div>
+<p>The browser never talks to the database directly. It sends JSON to the server, and the server decides whether the role may do it.</p>
+<h3>Why other people see a change without reloading</h3>
+<p>Every page asks the server every 4 seconds for one small value that changes whenever something in the store changes. If it differs, the page loads its data again. This is called <b>polling</b>. It is simpler than WebSockets and fast enough for a store.</p>
+<h3>Two versions from the same code</h3>
+<table><thead><tr><th></th><th>Localhost (full platform)</th><th>Vercel website</th></tr></thead>
+<tr><td>Accounts and roles</td><td>Yes</td><td>No</td></tr><tr><td>Data</td><td>SQL Server, shared</td><td>Browser storage, one person</td></tr><tr><td>Scanner and model</td><td colspan="2">The same</td></tr></table>
+<p>At the start the page asks <code>/api/session</code>. If a server answers, the platform opens; if not, the single-user version opens.</p>
+<h3>Where to find things in the code</h3>
+<table><tr><td style="width:33%">training/</td><td>Image generator, network, training, export</td></tr>
+<tr><td>src/ml/</td><td>Finding text in a photo and running the model</td></tr>
+<tr><td>src/services/dateParser.js</td><td>Turns text into dates and decides which is which</td></tr>
+<tr><td>shared/platform.js</td><td>Roles, FEFO, forecast, recommendations</td></tr>
+<tr><td>server/services/</td><td>Stock, tasks, reports, accounts</td></tr>
+<tr><td>database/migrations/</td><td>All tables, constraints and triggers</td></tr>
+<tr><td>src/platform/pages/</td><td>One file per page</td></tr></table>
+</section>
+
+<section><h2>4. The models</h2>
+<table><thead><tr><th>Model</th><th>Type</th><th>Trained by</th><th>Job</th></tr></thead>
+<tr><td>DateCodeNet</td><td>Fully convolutional network + CTC</td><td>Us, from the beginning</td><td>Dates, mainly dotted print</td></tr>
+<tr><td>Tesseract (English)</td><td>LSTM network</td><td>The Tesseract project; we use it unchanged</td><td>Normal print, product names</td></tr></table>
+<p>The barcode reader and the business recommendations are <b>not</b> machine learning. They are algorithms and rules.</p>
+<h3>Training data</h3>
+<p>We found no public dataset of Pakistani dot-matrix date codes, so we generate images. A text generator writes realistic lines (<code>EXP 16/12/27</code>, <code>Mfg. Date: 01-2025</code>, batch numbers, prices). A second program prints them: about 72% dotted, the rest in normal fonts. It then adds blur, glare, bottle curvature, missing dots, noise and coloured backgrounds. Each training batch is new, so the network never sees the same image twice.</p>
+<h3>Network</h3>
+<table><thead><tr><th>Step</th><th>Layers</th><th>Output size</th></tr></thead>
+<tr><td>Input</td><td>Grey image of one text line, normalised</td><td>1 × 32 × W</td></tr>
+<tr><td>1</td><td>Convolution 4×4, stride 2, 32 filters</td><td>32 × 16 × W/2</td></tr>
+<tr><td>2</td><td>Convolution 3×3, 48 filters, max pooling</td><td>48 × 8 × W/2</td></tr>
+<tr><td>3</td><td>Two convolutions 3×3, 80 filters, max pooling</td><td>80 × 4 × W/2</td></tr>
+<tr><td>4</td><td>Two convolutions 3×3, 128 filters, max pooling</td><td>128 × 2 × W/2</td></tr>
+<tr><td>5</td><td>Convolution 2×3, then two of 1×5, 160 filters</td><td>160 × 1 × W/2</td></tr>
+<tr><td>Output</td><td>Dropout 0.1, convolution 1×1</td><td>76 classes × W/2</td></tr></table>
+<p>Each of the nine feature convolutions is followed by batch normalisation and ReLU. Pooling only reduces the height, so the reading direction keeps its detail. The 76 classes are 75 characters and one “blank”. Each output column sees 44 pixels of the line's width.</p>
+<h3>CTC, the idea to be able to explain</h3>
+<p>The network gives one character guess per column, but we only know the text of the line, not where each character stands. <b>CTC loss</b> adds up the probability of all alignments that give the right text, so no character positions are needed for training. When reading, we take the best class per column, join repeats, and remove blanks:</p>
+<div class="box"><p><code>1 1 _ 1 7 7 _ / /</code> &nbsp;→&nbsp; <code>117/</code> &nbsp;&nbsp; The blank ( _ ) between the ones shows that they are two separate characters.</p></div>
+<h3>Training</h3>
+<p>AdamW optimiser, weight decay 0.0001, one-cycle learning rate, gradient clipping at 5, batches of about 64 lines, on a laptop CPU. We did not train once but in versions, each starting from the one before:</p>
+<table><thead><tr><th>Version</th><th>What happened</th></tr></thead>
+<tr><td>v1, v2, v3</td><td>First model (1,250 steps), then fine-tuning (3,000 steps for v2). On 33 dates in 21 real photos, v3 read 22 correctly.</td></tr>
+<tr><td>v4</td><td>1,500 steps with short and widely spaced codes. Better on synthetic tests, but <b>worse on real photos</b> (20 of 33). Not used.</td></tr>
+<tr><td>v5 (in the app)</td><td>1,000 steps with new shapes of the digit 7, which v3 had read as 2 on a real milk pack. 23 of 33. Validation character error 3.93%.</td></tr></table>
+<div class="box"><p><b>A good point for the viva:</b> v4 shows that a better synthetic score does not guarantee better real results. That is why real photos decided which version we used.</p></div>
+<h3>8-bit quantisation</h3>
+<p>The final weights are stored as 8-bit instead of 32-bit numbers. The file shrinks from 3 MB to 0.8 MB and the model runs about 1.6 times faster. We measured both on the same 3,000 lines: the character error changes by 0.1 percentage points or less.</p>
+<h3>Results</h3>
+<table><thead><tr><th>Single lines, never used in training (1,500 each)</th><th class="n">Character error</th><th class="n">Whole line right</th><th class="n">All dates in the line right</th></tr></thead>
+<tr><td>Dot-matrix print</td><td class="n">5.8%</td><td class="n">57.9%</td><td class="n">79.0%</td></tr><tr><td>Solid print</td><td class="n">1.9%</td><td class="n">81.3%</td><td class="n">92.4%</td></tr></table>
+<table><thead><tr><th>Complete reading: photo to date (usable dates)</th><th class="n">Tesseract</th><th class="n">Our model</th><th class="n">Both together</th></tr></thead>
+<tr><td>200 close-ups (376 dates)</td><td class="n">30.3%</td><td class="n">88.8%</td><td class="n">89.4%</td></tr>
+<tr><td>75 whole-product photos (141 dates)</td><td class="n">12.1%</td><td class="n">86.5%</td><td class="n">86.5%</td></tr>
+<tr><td>Real bottle, 2 pictures (4 dates)</td><td class="n">0%</td><td class="n">100%</td><td class="n">100%</td></tr></table>
+<div class="box warn"><p><b>Say this honestly:</b> the close-ups and whole-product photos are synthetic. On 21 real photos in November, 23 of 33 dates were right (70%) and 2 dates were invented. Reading small codes was improved since then, but those photos were not measured again. This is why a person always confirms the date.</p></div>
+</section>
+
+<section><h2>5. From photo to date</h2>
+<div class="chain"><div><b>1. Find text</b>A top-hat filter keeps thin strokes and dots, and removes the background.</div><div><b>2. Cut lines</b>Straighten each line and scale it to 32 pixels height.</div><div><b>3. Read</b>DateCodeNet reads each line in Web Workers.</div><div><b>4. Understand</b>The date parser finds dates and labels.</div><div><b>5. Confirm</b>A person checks and saves.</div></div>
+<ul>
+<li><b>Small codes:</b> if no certain expiry date is found, the program enlarges small overlapping windows around the code, reads each, and lets them vote.</li>
+<li><b>Sideways photos:</b> if nothing looks like a date, the photo is turned by quarter turns and read again.</li>
+<li><b>Live camera:</b> frames are read one after another. A date counts only after the same reading twice.</li>
+<li><b>Two engines:</b> our model normally provides the dates; Tesseract fills gaps and helps with the name.</li>
+</ul>
+<h3>How the date parser decides</h3>
+<table><thead><tr><th>Question</th><th>Rule</th></tr></thead>
+<tr><td>Which date is the expiry?</td><td>The label: EXP, Use before, E; or MFG, M, PROD for manufacturing. Best before (BB) is kept separately. Manufacturing must be before expiry.</td></tr>
+<tr><td>05/03/2026: May or March?</td><td>Look for proof on the same pack, e.g. another date such as 25/05/2026. Without proof: day first, as printed in Pakistan. The other reading stays one click away.</td></tr>
+<tr><td>Only 06/2027?</td><td>Kept as a month. It counts until the last day of June. No day is invented.</td></tr>
+<tr><td>Nothing readable?</td><td>Type it, or mark “check later”. The batch then stays in the warehouse as Unknown.</td></tr></table>
+<figure style="width:62%"><img src="receive.jpg" alt="Receive stock form"><figcaption>The operator checks the values before saving. The picture on the left was read by our model. In this test the dates were then changed by hand, which the form records.</figcaption></figure>
+</section>
+
+<section><h2>6. Business rules, with examples</h2>
+<h3>Product, batch, place</h3>
+<p>A <b>product</b> is registered once. Each delivery with another expiry date (or supplier, cost, price, lot) is a <b>batch</b>. Units of a batch are in the <b>warehouse</b>, on the <b>shelf</b> or in <b>quarantine</b>. The expiry date belongs to the batch, not to the product.</p>
+<h3>Expiry status</h3>
+<table><thead><tr><th>Safe</th><th>Expiring soon</th><th>Critical</th><th>Expires today</th><th>Expired</th><th>Unknown</th></tr></thead><tr><td style="font-weight:400">over 30 days</td><td>8 to 30 days</td><td>1 to 7 days</td><td>0 days</td><td>date passed</td><td>date not checked</td></tr></table>
+<h3>FEFO: first expired, first out</h3>
+<p>Batch A expires on 3 January (10 on the shelf), batch B on 14 March (20 on the shelf). A customer buys 12 units and the till does not know the batch. The system takes 10 from A and 2 from B, and marks the sale as <b>assumed</b>.</p>
+<h3>Forecast and recommendation</h3>
+<div class="box"><p>70 units are left and expire in 5 days. On average 3 are sold per day.<br>Expected sales: 3 × 5 = <b>15</b>. May be left: 70 − 15 = <b>55</b>. At a cost of Rs. 100: estimated loss <b>Rs. 5,500</b>.</p></div>
+<ol><li>If the supplier takes it back in time and credits at least half: <b>return</b>.</li><li>Otherwise, if at least 10% may be left: <b>discount</b>, 20% when soon, 40% when critical.</li><li>Expired: <b>quarantine</b>, then return or <b>dispose</b>.</li><li>An earlier batch in the warehouse behind a later one on the shelf: <b>rotate</b>.</li></ol>
+<p>With little sales history the suggestion is marked <b>low confidence</b>. Discounts, returns and disposals need the manager's approval by default. Only when the shelf staff finish the task does the price or stock change.</p>
+<h3>Money</h3>
+<table><thead><tr><th>Figure</th><th>Meaning</th></tr></thead>
+<tr><td>Exposure</td><td>Cost of all stock near expiry. Money at risk, not lost</td></tr>
+<tr><td>Estimated loss</td><td>Cost of the units that may be left</td></tr>
+<tr><td>Actual loss</td><td>Written off + cost of settled returns − supplier credits</td></tr>
+<tr><td>Discount impact</td><td>(List price − price paid) × units</td></tr></table>
+<p>Example: 40 units at Rs. 80 are returned (Rs. 3,200) and the supplier credits Rs. 2,600. The actual loss is Rs. 600. The credit counts only when it is recorded.</p>
+</section>
+
+<section><h2>7. Database, API and security</h2>
+<table><thead><tr><th>Group</th><th>Main tables (schema <code>store</code>)</th></tr></thead>
+<tr><td>People</td><td>Stores, Roles, Users, Sessions</td></tr>
+<tr><td>Master data</td><td>Categories, Products, ProductImages, Suppliers, StockLocations</td></tr>
+<tr><td>Stock</td><td>Batches, Receipts, InventoryBalances, StockMovements</td></tr>
+<tr><td>Sales</td><td>Sales, SaleItems, Discounts</td></tr>
+<tr><td>Decisions</td><td>Recommendations, Tasks, Approvals, Issues, SupplierReturns, FinancialRecords</td></tr>
+<tr><td>Messages, history</td><td>ExpiryAlerts, Notifications, NotificationReads, AuditLog, Requests, SchemaVersions</td></tr></table>
+<p>Main relations: one category has many products; one product has many batches; one batch has many movements, sales lines and tasks.</p>
+<h3>How the stock stays correct</h3>
+<ul><li><b>Transaction:</b> the balance and the history entry are saved together, or neither is.</li>
+<li><b>Ledger:</b> every change is a row in StockMovements. Triggers refuse to change or delete it. Each balance equals the sum of its movements.</li>
+<li><b>Constraint:</b> a quantity cannot be negative. The database itself refuses it.</li>
+<li><b>Lock:</b> changes in one store run one after the other, so two people cannot sell the last unit.</li>
+<li><b>Request number:</b> a double click or repeated request takes effect once (idempotency).</li></ul>
+<h3>API</h3>
+<p>JSON over HTTP. Examples: <code>POST /api/receipts</code> registers a delivery, <code>POST /api/sales</code> records a sale, <code>POST /api/tasks/5/decide</code> approves or rejects, <code>GET /api/analytics</code> delivers the dashboard.</p>
+<h3>Security</h3>
+<table><tr><td style="width:27%">Passwords</td><td>Only a salted scrypt hash is stored. Locked for 5 minutes after 5 wrong attempts</td></tr>
+<tr><td>Session</td><td>Random token in an HttpOnly, SameSite=Strict cookie for 12 hours. The database holds only its hash</td></tr>
+<tr><td>Permissions</td><td>Checked by the server for each request. Hiding a button is not protection</td></tr>
+<tr><td>SQL injection</td><td>Values are always sent as parameters, never joined into the SQL text</td></tr>
+<tr><td>Privacy</td><td>Photos are read in the browser. Purchase costs are removed before data goes to shelf staff</td></tr></table>
+</section>
+
+<section class="flow"><h2>8. Testing</h2>
+<table><thead><tr><th>Test</th><th>What it proves</th></tr></thead>
+<tr><td>Model</td><td>The browser engine gives the same result as PyTorch, and accuracy does not fall below fixed limits</td></tr>
+<tr><td>Date parser, scan logic</td><td>Pakistani formats, unclear dates, OCR mistakes, live confirmation</td></tr>
+<tr><td>Rules (33 checks)</td><td>FEFO, forecast, recommendations, permissions</td></tr>
+<tr><td>Platform (130 checks)</td><td>The whole server on real SQL Server with temporary databases: full workflow, simultaneous sales, rollback, hostile requests, separation of stores</td></tr>
+<tr><td>Browser</td><td>A store day with three roles signed in at once; all pages at desktop and phone width</td></tr></table>
+<div class="box"><p><b>A real bug we can talk about:</b> the server could freeze. The database driver has four worker threads. If four readers waited for one unfinished change, that change had no thread left to finish: a deadlock. We now keep threads free for changes, and a test repeats the situation.</p></div>
+</section>
+
+<section class="flow"><h2>9. Limits and future work</h2>
+<div class="two"><div><h3>Limits</h3><ul><li>Training images are synthetic; real accuracy is lower.</li><li>Only tested with photos and a simulated camera, unless you test your webcam before the viva.</li><li>Urdu text is not read.</li><li>The forecast is an average. It ignores seasons, holidays and the effect of a discount.</li><li>The full platform runs on one computer; the public website is the single-user version.</li></ul></div>
+<div><h3>Future work</h3><ul><li>Collect real photos with permission, then train and test on them.</li><li>Learn demand from sales history, e.g. with weekday and season.</li><li>Direct connection to the till.</li><li>Host the server and the database online.</li><li>Email or phone notifications.</li></ul></div></div>
+</section>
+
+<section><h2>10. Demo script (about 6 minutes)</h2>
+<div class="box warn"><p><b>Before:</b> run <code>npm run demo:reset</code> on Thursday morning, then <code>npm run dev</code>. Open three browser windows with separate sign-ins: one normal, one private (InPrivate), one in another browser. Sign in to the demo store as <code>operator</code>, <code>shelf</code> and <code>manager</code>; password <code>expiry-demo-1</code>.</p></div>
+<table><thead><tr><th>Role</th><th>Show</th><th>Say</th></tr></thead>
+<tr><td>Operator</td><td>Receive stock. Scan a pack with a dotted code, or upload the bottle photo <code>training/realtest/bottle_dotmatrix.jpg</code></td><td>“Our own model reads this in the browser. The person confirms.”</td></tr>
+<tr><td>Operator</td><td>Set an expiry date in 5 days, 4 cartons of 25, enter cost and price, leave the supplier empty (otherwise a return may be suggested), register</td><td>“One batch, 100 units, now in the warehouse.”</td></tr>
+<tr><td>Shelf</td><td>Tasks: the placement task has appeared. Place 40 units</td><td>“No reload. All work on one database.”</td></tr>
+<tr><td>Shelf</td><td>Sales: sell 10 units</td><td>“The batch is assumed by first expired, first out.”</td></tr>
+<tr><td>Manager</td><td>Approvals: show the reason, approve the discount</td><td>“The system suggests, a person decides.”</td></tr>
+<tr><td>Shelf</td><td>Finish the discount task, sell again</td><td>“The new price counts only when the labels are on.”</td></tr>
+<tr><td>Manager</td><td>Dashboard, then the batch page with its movements</td><td>“Every unit can be traced to a person and time.”</td></tr>
+<tr><td>SSMS</td><td><code>SELECT * FROM ExpiryGuardDemo.store.CurrentStock ORDER BY DaysRemaining;</code></td><td>“The same data in SQL Server.”</td></tr></table>
+<h3>If something goes wrong</h3>
+<ul><li><b>Camera fails:</b> use <i>Upload Image</i>. <b>Date misread:</b> correct it and explain why confirmation exists.</li><li><b>Database not reachable:</b> start the <i>SQL Server</i> service in Windows Services.</li><li><b>Everything fails:</b> show the website expiry-guard-dusky.vercel.app and the screenshots in this file.</li></ul>
+<figure style="width:21%"><img src="shelf.jpg" alt="Shelf staff page on a phone"><figcaption>Shelf staff at phone width.</figcaption></figure>
+</section>
+
+<section><h2>11. Viva questions and answers</h2>
+<h3>Project and choices</h3>
+<div class="qa"><b>What is new about your project?</b><p>The combination: a small model for dot-matrix codes as used in Pakistan, running in the browser, connected to a batch system that acts before the loss. Inventory systems and OCR exist separately.</p></div>
+<div class="qa"><b>Why not just scan the barcode?</b><p>The usual retail barcode (EAN-13) holds only the product number. Two packs with different expiry dates have the same barcode.</p></div>
+<div class="qa"><b>Why SQL Server and not MongoDB?</b><p>Stock data has fixed relations and needs transactions and constraints. A relational database fits this directly.</p></div>
+<div class="qa"><b>Is SSMS your database?</b><p>No. SQL Server is the database. SSMS is the program we use to look at it.</p></div>
+<div class="qa"><b>Why React and Node?</b><p>One language for both sides. The file with roles and stock rules is used by the server and the pages, so they cannot disagree.</p></div>
+<h3>Machine learning</h3>
+<div class="qa"><b>What kind of learning is it?</b><p>Supervised learning: images of text lines with the correct text. The task is sequence recognition.</p></div>
+<div class="qa"><b>Why a CNN and no LSTM or Transformer?</b><p>Date codes are short, and neighbouring pixels are enough to recognise a character. A CNN is smaller, runs in parallel and is fast on a laptop CPU.</p></div>
+<div class="qa"><b>Why did you not fine-tune Tesseract or use a cloud OCR?</b><p>We wanted to understand and control the model, and generate dotted print ourselves. A cloud service costs money, needs the internet and sends pictures away.</p></div>
+<div class="qa"><b>What is CTC and why do you need it?</b><p>A loss for sequences without known positions. We know the line says “EXP 16/12/27”, but not at which pixel each character stands. CTC adds up all alignments that give this text.</p></div>
+<div class="qa"><b>What does the blank do?</b><p>It means “no character here” and separates repeats, so that 11 is not read as 1.</p></div>
+<div class="qa"><b>How big is your dataset?</b><p>There is no fixed set. Images are generated during training, about 64 per step over several thousand steps. Validation uses 1,200 fixed lines, and testing uses other lines with different random seeds.</p></div>
+<div class="qa"><b>How do you avoid overfitting?</b><p>New images in each batch, strong variation, dropout, weight decay, and choosing the best version by validation. The bigger risk is the gap between synthetic and real images, which is why we also compared versions on real photos.</p></div>
+<div class="qa"><b>What is character error rate?</b><p>The insertions, deletions and replacements needed to correct the text, divided by its length. One wrong character in 20 is 5%.</p></div>
+<div class="qa"><b>Why is “whole line right” only 58% for dots, but dates 79%?</b><p>One wrong character anywhere makes the line wrong, also in a batch number we do not need. In a photo the parser can also use labels and repeated readings.</p></div>
+<div class="qa"><b>What do batch normalisation, ReLU, pooling and dropout do?</b><p>Batch normalisation keeps values in a stable range, so training is faster. ReLU sets negative values to zero and makes the network non-linear. Pooling reduces the size. Dropout switches off random values in training, so the network does not depend on single ones.</p></div>
+<div class="qa"><b>What is quantisation?</b><p>Storing weights as 8-bit integers instead of 32-bit numbers. The file is four times smaller and faster, with almost no loss.</p></div>
+<div class="qa"><b>What is ONNX?</b><p>An open file format for neural networks. We train in PyTorch and run the same model in the browser.</p></div>
+<div class="qa"><b>Are the recommendations AI?</b><p>No, they are clear rules on calculated sales. For decisions about money the manager must see the reason, and we do not have enough real sales data to train a forecast.</p></div>
+<h3>Image processing</h3>
+<div class="qa"><b>How do you find the text in the photo?</b><p>With classical image processing: a morphological top-hat filter brings out small strokes and dots, a threshold separates them, and connected parts are joined to lines. No model is needed for this.</p></div>
+<div class="qa"><b>What if the model is wrong?</b><p>The parser checks plausibility (valid dates, manufacturing before expiry), the live camera wants the same result twice, and a person confirms. A wrong date can be corrected later, and the change is recorded.</p></div>
+<h3>Database and server</h3>
+<div class="qa"><b>What happens if two people sell the last unit together?</b><p>The changes run one after the other because of a lock. The second gets a message that there is not enough stock.</p></div>
+<div class="qa"><b>What does ACID mean here?</b><p>Atomic: a sale changes stock and history together or not at all. Consistent: constraints hold. Isolated: parallel changes do not mix. Durable: a saved sale survives a restart.</p></div>
+<div class="qa"><b>Is the database normalised?</b><p>Yes, mainly in third normal form. One deliberate exception: the current balance is stored although it could be summed from the movements, for speed. Tests check that both agree.</p></div>
+<div class="qa"><b>Why are days remaining not stored?</b><p>They change every day. They are calculated from the date whenever they are read, so they are always right.</p></div>
+<div class="qa"><b>Authentication and authorisation?</b><p>Authentication: who are you (password, session). Authorisation: what may you do (role, checked for each request).</p></div>
+<div class="qa"><b>Why hash with scrypt and not SHA-256?</b><p>SHA-256 is made to be fast, which helps an attacker try many passwords. scrypt is slow and needs memory. The salt gives equal passwords different hashes.</p></div>
+<h3>Difficult questions</h3>
+<div class="qa"><b>Your accuracy is on synthetic data. Is it real?</b><p>It shows that the method works and beats Tesseract on the same pictures. It is not the accuracy in a store. On our 21 real photos it was 70%. The next step is a larger test with real photos.</p></div>
+<div class="qa"><b>Have you tested it in a real store?</b><p>No. We tested complete workflows with a demo store of invented data. A trial in a store would come next.</p></div>
+<div class="qa"><b>Why does the website not have the roles?</b><p>Vercel hosts the pages, but it cannot reach the SQL Server on our laptop. Online we would need a hosted server and database.</p></div>
+<div class="qa"><b>Does it work with 100,000 products?</b><p>We have not measured that. The inventory page now loads all batches at once, so it would need paging on the server first.</p></div>
+<div class="qa"><b>Did you use AI tools to build this?</b><p>Answer truthfully and follow your university's rules. The Git history names Claude as co-author, so examiners can see it. Explain what you decided yourselves, and show that you understand each part.</p></div>
+</section>
+
+<section><h2>12. Last-minute sheet</h2>
+<div class="two"><div>
+<h3>Know by heart</h3>
+<table><tr><td>Model</td><td>DateCodeNet, CNN + CTC</td></tr><tr><td>Parameters</td><td>738,204</td></tr><tr><td>Input</td><td>32 pixels high, grey, one line</td></tr><tr><td>Classes</td><td>75 characters + blank</td></tr><tr><td>Optimiser</td><td>AdamW, one-cycle rate</td></tr><tr><td>Size</td><td>3 MB → 0.8 MB (8 bit)</td></tr><tr><td>Character error</td><td>5.8% dotted, 1.9% solid</td></tr><tr><td>Close-ups</td><td>88.8% vs 30.3% Tesseract</td></tr><tr><td>Whole packs</td><td>86.5% vs 12.1%</td></tr><tr><td>Real photos (Nov.)</td><td>23 of 33 dates</td></tr><tr><td>Statuses</td><td>30 days soon, 7 critical</td></tr></table>
+</div><div>
+<h3>Short definitions</h3>
+<table><tr><td>FEFO</td><td>First expired, first out</td></tr><tr><td>Batch</td><td>Units with the same date and delivery terms</td></tr><tr><td>Ledger</td><td>History that is only added to</td></tr><tr><td>Idempotent</td><td>Repeating has no further effect</td></tr><tr><td>Polling</td><td>Asking regularly for news</td></tr><tr><td>API</td><td>How browser and server talk</td></tr><tr><td>WebAssembly</td><td>Fast compiled code in the browser</td></tr><tr><td>Inference</td><td>Using a trained model</td></tr></table>
+</div></div>
+<h3>If you present as a group</h3>
+<p>Give each person one part: (1) problem, roles and demo, (2) model and training, (3) photo reading and date parser, (4) server, database and security. With fewer people, join 2 with 3 and 1 with 4. Everybody should still know the 30-second introduction, CTC in two sentences, and the limits.</p>
+<h3>Checklist for Thursday</h3>
+<ul><li>Laptop charged, charger packed, notifications off.</li><li><code>npm run demo:reset</code>, then <code>npm run dev</code>; three windows signed in.</li><li>One or two packs with a clear date code, already tried with <b>your</b> webcam.</li><li>The bottle photo ready for upload, SSMS open and connected.</li><li>This PDF saved on the laptop and on a phone.</li></ul>
+<div class="box"><p>If you do not know an answer, say so, then say how you would find out. That is better than guessing.</p></div>
+</section>
+</body></html>
