@@ -8,7 +8,7 @@ saving. Reading the picture happens entirely on your laptop.
 | Version | Where products are saved |
 |---|---|
 | **Main version:** `npm run dev` on http://localhost:5173 | SQL Server on this computer, visible in SSMS ([SQL Server](#sql-server-ssms)) |
-| **Online demo:** https://expiry-guard-dusky.vercel.app | only in the browser of whoever opens it; starts with 60 sample batches (batch numbers `DEMO-…`) |
+| **Online demo:** https://expiry-guard-dusky.vercel.app | only in the browser of whoever opens it |
 
 Both run the same code from `main`, so the pages and the dashboard are the same.
 
@@ -182,7 +182,7 @@ src/
                 storageService (SQL Server or localStorage), sqlServerClient,
                 inventoryAnalytics (dashboard numbers), categoryAnalysis, barcodeService,
                 catalogue (which batches are the same product), stockService (deliveries, sales, product list),
-                sampleData (sample stock of the online demo), reminderService, notificationService
+                reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),
                 dateCodeReader.js (regions -> lines -> model -> words with boxes),

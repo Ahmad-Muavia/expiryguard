@@ -119,6 +119,22 @@ function localActions() {
   }
 }
 
+/** The website used to add sample products (batch DEMO-...) on the first visit; take them out again. */
+export function removeOldSamples() {
+  try {
+    const flags = ['demoStock', 'demoSales', 'demoSpecialCases'].map((k) => `expiryguard.${k}.v1`);
+    if (!flags.some((k) => localStorage.getItem(k))) return;
+    const isSample = (p) => /^DEMO-\d{3}$/.test(p.batchNo || '');
+    const products = loadLocal();
+    const samples = new Set(products.filter(isSample).map((p) => p.id));
+    persistLocal(products.filter((p) => !isSample(p)));
+    localStorage.setItem(ACTIONS_KEY, JSON.stringify(localActions().filter((a) => !samples.has(a.productId))));
+    flags.forEach((k) => localStorage.removeItem(k));
+  } catch (err) {
+    console.warn('Old sample products were not removed', err);
+  }
+}
+
 /** Newest first: { id, productId, type, quantity, note, createdAt } */
 export async function loadActions() {
   if (isSqlServerActive()) return sqlRequest('GET', 'actions');

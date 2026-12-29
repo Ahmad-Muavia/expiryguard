@@ -35,6 +35,14 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Sample stock removed from the website
+
+- **What:** the website starts empty; `sampleData.js` is gone. Browsers that already had the samples lose
+  them (batch `DEMO-001`...) and their history on the next visit; own products stay.
+- **Why:** requested.
+- **Files:** `sampleData.js` (deleted), `main.jsx`, `App.jsx`, `storageService.js`, `scripts/test-storage.mjs`, README.
+- **Tested:** `test:storage`, `test:inventory`, `test:stock`, build, live site in a new and a returning browser.
+
 ### 2026-12-29 – Action Center removed
 
 - **What:** the *Action Center* page and its menu entry are gone, with the code only it used (task list,
