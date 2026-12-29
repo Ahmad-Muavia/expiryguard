@@ -2,12 +2,9 @@
 // cannot talk to SQL Server itself. Active only when SQLSERVER_HOST is set in .env.local.
 // Only this computer can use it: the API has no sign-in and writes with your Windows login.
 import { loadEnv } from 'vite';
-import { existsSync } from 'node:fs';
 import { createSqlServerStore, StoreError } from './sqlServer.js';
-import { createCloudClient, SESSION_FILE, syncProducts } from './cloudSync.js';
 
 const BASE = '/api/sqlserver';
-const SYNC_EVERY = 60 * 1000;
 const MAX_BODY = 1024 * 1024;
 const LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 const LOCAL_ADDRESS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
@@ -69,48 +66,16 @@ export function createHandler(store) {
   };
 }
 
-/** Copy products from Supabase now and every minute. Waits for `npm run sync:login` to have been run. */
-function startCloudSync(server, store, env) {
-  let last = '';
-  let timer;
-  let stopped = false;
-  const log = (text) => {
-    if (text && text !== last) console.log(`[Supabase sync] ${text}`); // the same problem is shown once
-    last = text;
-  };
-  const tick = async () => {
-    try {
-      if (existsSync(SESSION_FILE)) {
-        const client = createCloudClient({ url: env.VITE_SUPABASE_URL, key: env.VITE_SUPABASE_ANON_KEY });
-        const r = await syncProducts(client, store);
-        const changes = r.added || r.updated ? `${r.added} added, ${r.updated} updated in SQL Server. ` : '';
-        log(changes + r.problems.join(' '));
-      }
-    } catch (err) {
-      log(err.message);
-    }
-    if (!stopped) timer = setTimeout(tick, SYNC_EVERY);
-  };
-  server.httpServer?.once('listening', tick);
-  server.httpServer?.once('close', () => {
-    stopped = true;
-    clearTimeout(timer);
-  });
-}
-
 export function sqlServerPlugin() {
   let store = null;
-  let env = {};
   const install = (server) => {
-    if (!store) return;
-    server.middlewares.use(createHandler(store));
-    if (env.VITE_SUPABASE_URL && env.VITE_SUPABASE_ANON_KEY) startCloudSync(server, store, env);
+    if (store) server.middlewares.use(createHandler(store));
   };
   return {
     name: 'expiryguard-sqlserver',
     configResolved(config) {
       if (config.command === 'build') return;
-      env = loadEnv(config.mode, config.root, ['SQLSERVER_', 'VITE_SUPABASE_']);
+      const env = loadEnv(config.mode, config.root, ['SQLSERVER_']);
       if (!env.SQLSERVER_HOST) return;
       store = createSqlServerStore({
         host: env.SQLSERVER_HOST,

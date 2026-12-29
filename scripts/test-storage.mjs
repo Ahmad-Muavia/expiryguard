@@ -1,6 +1,5 @@
 // Storage layer tests: `npm run test:storage`
-// Browser-storage mode (no Supabase keys) and the scan-history record. The cloud mode needs a real
-// Supabase project and is checked by hand (see README, "Cloud database").
+// Browser storage, as used by the deployed demo (SQL Server: test-sqlserver.mjs).
 const mem = new Map();
 globalThis.localStorage = {
   getItem: (k) => (mem.has(k) ? mem.get(k) : null),
@@ -8,10 +7,8 @@ globalThis.localStorage = {
   removeItem: (k) => mem.delete(k),
 };
 
-const { addProduct, loadProducts, updateProduct, deleteProduct, buildScanRecord, localProductsToImport, getPhotoUrl } =
+const { addProduct, loadProducts, updateProduct, deleteProduct, localProductsToImport, loadActions, recordAction } =
   await import('../src/services/storageService.js');
-const { parseText } = await import('../src/services/dateParser.js');
-const { isCloudConfigured } = await import('../src/services/supabaseClient.js');
 
 let failures = 0;
 function check(name, cond, detail) {
@@ -22,9 +19,8 @@ function check(name, cond, detail) {
   }
 }
 
-console.log('Browser storage (no cloud keys)');
-check('cloud not configured in Node', !isCloudConfigured);
-let p = await addProduct({ name: '  Olpers Milk ', mfgDate: '2026-10-07', expiryDate: '2027-01-05', ocrText: 'EXP 05 JAN 27' }, { photo: 'data:x', scan: {} });
+console.log('Browser storage');
+let p = await addProduct({ name: '  Olpers Milk ', mfgDate: '2026-10-07', expiryDate: '2027-01-05', ocrText: 'EXP 05 JAN 27' });
 check('add returns a record with id and trimmed name', p.id && p.name === 'Olpers Milk', p);
 check('status computed', typeof p.expiryStatus === 'string', p.expiryStatus);
 let all = await loadProducts();
@@ -38,27 +34,19 @@ try {
   threw = true;
 }
 check('update of a missing product throws', threw);
+await updateProduct(p.id, { quantity: 5 });
+await recordAction(p.id, { type: 'sold', quantity: 2 });
+check('a sale lowers the quantity and is recorded', (await loadProducts())[0].quantity === 3 && (await loadActions())[0].type === 'sold', await loadActions());
+threw = false;
+try {
+  await recordAction(p.id, { type: 'sold', quantity: 9 });
+} catch {
+  threw = true;
+}
+check('more than the stock cannot be sold', threw && (await loadProducts())[0].quantity === 3);
 await deleteProduct(p.id);
-check('delete removes it', (await loadProducts()).length === 0);
-check('no import offered without a cloud account', localProductsToImport().length === 0);
-check('no photo link without a cloud account', (await getPhotoUrl({ photoPath: 'a/b.jpg' })) === null);
-
-console.log('Scan history record');
-const parsed = parseText('MFG 021026 EXP 020627 09:02', { today: '2026-11-11' });
-parsed.productNameGuess = 'Peek Freans Sandwich';
-const analysis = { ocr: { text: 'MFG 021026 EXP 020627 09:02', confidence: 88, mode: 'model' }, parsed };
-let rec = buildScanRecord(analysis, { name: 'Peek Freans Sandwich', mfgDate: '2026-10-02', expiryDate: '2027-06-02', bestBeforeDate: '' }, 'camera');
-check('detected dates recorded', rec.detected.mfgDate === '2026-10-02' && rec.detected.expiryDate === '2027-06-02', rec.detected);
-check('nothing corrected when saved as read', Object.keys(rec.corrections).length === 0, rec.corrections);
-check('candidates and OCR kept', rec.candidates.length === 2 && rec.ocr_text.includes('021026') && rec.engine === 'model' && rec.ocr_confidence === 88, rec);
-rec = buildScanRecord(analysis, { name: 'Peek Freans Lemon', mfgDate: '2026-10-02', expiryDate: '2027-06-20', bestBeforeDate: '' }, 'upload');
-check('corrections list the changed fields only', JSON.stringify(Object.keys(rec.corrections).sort()) === JSON.stringify(['expiryDate', 'name']), rec.corrections);
-check('correction has detected and saved value', rec.corrections.expiryDate.detected === '2027-06-02' && rec.corrections.expiryDate.saved === '2027-06-20', rec.corrections);
-const amb = parseText('PKD 05/03/2026', { today: '2026-11-11' });
-rec = buildScanRecord({ ocr: {}, parsed: amb }, { name: 'X', mfgDate: '2026-03-05' }, 'camera');
-check('packed-on date fills the manufacturing field', rec.detected.mfgDate === '2026-03-05', rec.detected);
-rec = buildScanRecord({ ocr: { text: '' }, parsed: { candidates: [], fields: {}, warnings: [] } }, { name: 'Tea', expiryDate: '2027-01-01' }, 'manual');
-check('manual entry: no corrections recorded', Object.keys(rec.corrections).length === 0 && rec.source === 'manual', rec);
+check('delete removes it and its history', (await loadProducts()).length === 0 && (await loadActions()).length === 0);
+check('no copy offered without SQL Server', localProductsToImport().length === 0);
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll storage tests passed');
 process.exit(failures ? 1 : 0);

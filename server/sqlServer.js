@@ -186,57 +186,5 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       );
       if (!rows[0]?.Ok) throw new StoreError(400, 'There are not that many units in stock.');
     },
-    /** Supabase product id -> { id, changed (local time) }; id is null when it was deleted here. */
-    async cloudProducts() {
-      const rows = await query(`SELECT c.CloudId, p.ProductId, CONVERT(char(19), COALESCE(p.UpdatedAt, p.ScannedAt), 126) AS Changed
-        FROM dbo.CloudSync c LEFT JOIN dbo.Products p ON p.ProductId = c.ProductId`);
-      return new Map(rows.map((r) => [r.CloudId, { id: r.ProductId, changed: r.Changed }]));
-    },
-    /**
-     * Save one Supabase product; `known` is its entry from cloudProducts(). The newer edit wins.
-     * Returns 'added', 'updated' or null.
-     */
-    async saveFromCloud(p, known) {
-      const [name, quantity, ...rest] = values(p);
-      if (known) {
-        const changed = toLocalTime(p.updatedAt || p.scanDate);
-        if (!known.id || changed <= known.changed) return null;
-        await query(
-          `UPDATE dbo.Products SET ProductName = ?, Quantity = COALESCE(?, Quantity), MfgDate = ?, ExpiryDate = ?, BestBeforeDate = ?,
-             MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?,
-             Barcode = ?, BatchNo = ?, Category = ?, UnitCost = ?, UpdatedAt = ? WHERE ProductId = ?`,
-          [name, p.quantity ?? null, ...rest, changed, known.id]
-        );
-        return 'updated';
-      }
-      // Already here because it was copied from the same browser: only remember the link.
-      if (p.localId) {
-        const linked = await query(
-          `INSERT INTO dbo.CloudSync (CloudId, ProductId) OUTPUT inserted.ProductId
-           SELECT TOP 1 ?, ProductId FROM dbo.Products WHERE LocalId = ?`,
-          [p.cloudId, p.localId]
-        );
-        if (linked.length) return null;
-      }
-      // Product and link together or not at all; the lock stops two syncs from adding it twice.
-      const rows = await query(
-        `SET NOCOUNT ON; SET XACT_ABORT ON;
-         DECLARE @cloudId CHAR(36) = ?, @added INT = 0;
-         BEGIN TRAN;
-         IF NOT EXISTS (SELECT 1 FROM dbo.CloudSync WITH (UPDLOCK, HOLDLOCK) WHERE CloudId = @cloudId)
-         BEGIN
-           INSERT INTO dbo.Products (ProductName, Quantity, MfgDate, ExpiryDate, BestBeforeDate,
-             MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, Barcode, BatchNo, Category, UnitCost,
-             OcrText, ScannedAt, UpdatedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-           INSERT INTO dbo.CloudSync (CloudId, ProductId) VALUES (@cloudId, SCOPE_IDENTITY());
-           SET @added = 1;
-         END;
-         COMMIT;
-         SELECT @added AS Added;`,
-        [p.cloudId, name, quantity, ...rest, String(p.ocrText || ''), toLocalTime(p.scanDate), p.updatedAt ? toLocalTime(p.updatedAt) : null]
-      );
-      return rows[0]?.Added ? 'added' : null;
-    },
   };
 }

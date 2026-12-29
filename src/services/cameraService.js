@@ -102,11 +102,6 @@ export function sharpness(canvas) {
   return sumSq / n - mean * mean;
 }
 
-/** Capture one frame and return a PNG data URL. */
-export function captureFrame(videoEl, crop) {
-  return grabFrame(videoEl, crop).toDataURL('image/png');
-}
-
 /**
  * Capture several frames over ~half a second and keep the sharpest one.
  * This reduces motion blur when the product is held by hand.

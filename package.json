@@ -17,13 +17,9 @@
     "compare:engines": "node scripts/compare-engines.mjs",
     "test:storage": "node scripts/test-storage.mjs",
     "test:sqlserver": "node scripts/test-sqlserver.mjs",
-    "test:inventory": "node scripts/test-inventory.mjs",
-    "test:sync": "node scripts/test-cloud-sync.mjs",
-    "sync": "node scripts/sync-supabase.mjs",
-    "sync:login": "node scripts/sync-supabase.mjs login"
+    "test:inventory": "node scripts/test-inventory.mjs"
   },
   "dependencies": {
-    "@supabase/supabase-js": "2.118.0",
     "@tesseract.js-data/eng": "^1.0.0",
     "barcode-detector": "^3.2.5",
     "onnxruntime-web": "^1.31.1",

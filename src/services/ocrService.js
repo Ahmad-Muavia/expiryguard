@@ -122,12 +122,3 @@ export async function recognizeImage(image, onProgress, { psm = '3', whitelist =
     progressListener = null;
   }
 }
-
-/** Free OCR memory (optional). */
-export async function terminateOcr() {
-  if (workerPromise) {
-    const w = await workerPromise.catch(() => null);
-    workerPromise = null;
-    if (w) await w.terminate();
-  }
-}

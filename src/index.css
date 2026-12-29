@@ -312,10 +312,7 @@ input:focus, select:focus { outline: 2px solid #86efac; border-color: var(--gree
 .barcode-cam-hint { position: absolute; bottom: 40px; left: 0; right: 0; text-align: center; color: #fff; font-size: 0.9rem; text-shadow: 0 1px 4px rgba(0,0,0,0.7); }
 .barcode-cam-wrap .btn { position: absolute; bottom: 8px; right: 8px; }
 
-/* Account (cloud database) */
-.account { display: flex; align-items: center; gap: 0.4rem; margin-left: auto; }
-.auth-card { max-width: 480px; margin: 2rem auto; }
-.auth-form { display: flex; flex-direction: column; gap: 0.9rem; margin-top: 1rem; }
+/* Offer to copy browser products */
 .import-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 
 /* ---------- Inventory dashboard and action center ---------- */

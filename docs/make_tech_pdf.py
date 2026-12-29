@@ -62,7 +62,7 @@ SECTIONS = [
      "What you see and click in the browser: pages, buttons, forms and the review screen.",
      [
          ("React 18", "A JavaScript library for building user interfaces from components.",
-          "Builds every page (Dashboard, Scan Product, My Products, Expiry Alerts) and component: the live camera view, "
+          "Builds every page (Dashboard, Scan Product, My Products, Action Center, Expiry Alerts) and component: the live camera view, "
           "the review form with name suggestions, date choices and status, the product table and alerts."),
          ("Vite 8", "A development server and build tool for web apps.",
           "Runs the app on http://localhost:5173 while developing (<i>npm run dev</i>), reloads on code changes, and "
@@ -74,8 +74,8 @@ SECTIONS = [
           "Layout, colours, the camera overlay (outlined text lines, green date boxes, status pill), progress bars and "
           "the mobile-friendly design."),
      ]),
-    ("2. Camera, images and storage (built into the browser)",
-     "Browser features used directly; nothing extra to install.",
+    ("2. Camera, images and storage",
+     "Browser features, the database, and the online demo.",
      [
          ("MediaDevices / getUserMedia", "The browser API for webcams.",
           "Opens the laptop webcam, lists cameras for the camera switcher, and explains permission problems "
@@ -86,9 +86,16 @@ SECTIONS = [
          ("Web Workers", "Background threads for JavaScript.",
           "Up to four workers find the text and run the neural network in parallel, so the page and video stay smooth "
           "while the camera is scanning."),
+         ("SQL Server (SSMS)", "Microsoft's relational database, on this computer.",
+          "Main storage. Products and stock actions are saved in the <i>ExpiryGuard</i> database and can be opened in "
+          "SQL Server Management Studio. Days remaining and status are calculated by SQL Server from today's date."),
+         ("Local API (server/) with msnodesqlv8", "A small Node.js server part inside <i>npm run dev</i>, and the ODBC "
+          "driver package.",
+          "Passes data between the page and SQL Server using your Windows login. Only this computer can use it."),
          ("localStorage", "Small key-value storage inside the browser.",
-          "Saves your products (name, dates, OCR text, scan time) and scan settings. No external database, no "
-          "account: the data stays in this browser on this laptop."),
+          "Used by the online demo instead of SQL Server: the data stays in the visitor's own browser."),
+         ("Vercel", "A hosting service for websites.",
+          "Hosts the online demo, built automatically from the <i>main</i> branch on GitHub."),
          ("Notifications API", "Browser pop-up notifications.",
           "Shows expiry reminders (30/15/7/1 days) when you allow notifications."),
      ]),
@@ -198,7 +205,7 @@ story = [
         "ExpiryGuard is a local web app that tracks product expiry dates. You show a product to the laptop webcam. "
         "The app finds the date code by itself, reads the product name and the manufacturing, expiry and best-before "
         "dates from the same picture, and opens a review page where you confirm or correct them before saving. "
-        "It runs entirely on the laptop: no accounts, no API keys, no paid services and no external database.",
+        "It runs on the laptop, with SQL Server as its database: no accounts, no API keys and no paid services.",
         body),
     Paragraph("How a scan flows through the tools", h1),
 ]
@@ -208,7 +215,7 @@ steps = [
     "<b>Read text</b>: DateCodeNet reads each line through ONNX Runtime Web; Tesseract.js also reads the picture.",
     "<b>Understand</b>: the date parser finds labelled dates, the name module suggests the product name, and the combiner merges both engines.",
     "<b>Live auto-detect</b>: once two frames agree on a date, the app moves on by itself.",
-    "<b>Review and save</b>: React shows the pre-filled form; after you confirm, the product is stored in localStorage.",
+    "<b>Review and save</b>: React shows the pre-filled form; after you confirm, the product is stored in SQL Server (in the online demo: in the browser).",
 ]
 for i, s in enumerate(steps, 1):
     story.append(Paragraph(s, bullet, bulletText=f"{i}."))
@@ -217,7 +224,7 @@ story.append(Spacer(1, 6))
 summary = Table([
     [Paragraph("<b>Layer</b>", head), Paragraph("<b>Main tools</b>", head)],
     [Paragraph("Interface", small), Paragraph("React 18, Vite 8, JavaScript, HTML/CSS", small)],
-    [Paragraph("Browser features", small), Paragraph("getUserMedia camera, Canvas, Web Workers, localStorage, Notifications", small)],
+    [Paragraph("Browser features", small), Paragraph("getUserMedia camera, Canvas, Web Workers, Notifications; SQL Server for storage (localStorage in the online demo)", small)],
     [Paragraph("Text recognition", small), Paragraph("DateCodeNet (own model) on ONNX Runtime Web; Tesseract.js", small)],
     [Paragraph("Own logic", small), Paragraph("Text-region finder, line detector, date parser, name suggestions, live detector", small)],
     [Paragraph("Model training", small), Paragraph("Python 3.14, PyTorch, OpenCV, NumPy, Pillow, scikit-image, ONNX", small)],
@@ -243,7 +250,7 @@ for name, intro, rows in SECTIONS:
 story += [
     Paragraph("Why these choices", h1),
     Paragraph("Everything is free, open source or built into the browser, and runs offline on the laptop, as the "
-              "project requires (no paid APIs, no external database, no login).", bullet, bulletText="•"),
+              "project requires (no paid APIs, no login).", bullet, bulletText="•"),
     Paragraph("A custom model was needed because normal OCR (Tesseract) cannot read dot-matrix date codes. On the "
               "test photos it found 15-25% of dates; the trained model found 86-90%.", bullet, bulletText="•"),
     Paragraph("ONNX Runtime Web and Web Workers make the model fast enough to scan live camera frames, so the date "

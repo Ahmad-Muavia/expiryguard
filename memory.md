@@ -35,6 +35,20 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Supabase set aside; localhost + SQL Server is the main version
+
+- **What:** the Supabase database, sign-in, photo upload, scan history and the sync to SQL Server were
+  taken out. Localhost saves in SQL Server; the Vercel site is a demo that saves in the visitor's
+  browser. Both show the same pages. Also removed: Visual Studio cache (`.vs`), design pictures,
+  unused functions, the merged branch `sql-server-storage`. Vite updated (security fix).
+- **Why:** requested: focus on localhost and SSMS, keep the website only as a demo.
+- **Files:** `storageService.js`, `App.jsx`, `Scan.jsx`, `ProductDetails.jsx`, `server/`,
+  `database/sqlserver-schema.sql`, `package.json`, README, tech-stack PDF.
+- **Tested:** in a fresh copy (`npm ci`): all test suites, `test-datecode-model --quick`, build, the full
+  flow in Edge with SQL Server, and a text comparison of all pages in both versions (only the footer
+  differs).
+- **Review notes:** the last version with Supabase is the Git tag `with-supabase`.
+
 ### 2026-12-29 – Reading small date codes on real pack photos (zoom)
 
 - **What:** when no clear expiry date is read, the app now looks closer: small overlapping windows

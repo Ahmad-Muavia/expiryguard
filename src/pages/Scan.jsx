@@ -6,7 +6,7 @@ import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeli
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
 import { detectBarcodeFromDataUrl, lookupBarcode, saveBarcode } from '../services/barcodeService.js';
 import { findInCatalogue } from '../services/inventoryAnalytics.js';
-import { addProduct, buildScanRecord } from '../services/storageService.js';
+import { addProduct } from '../services/storageService.js';
 import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
 
 const STEPS = ['Show product', 'Reading', 'Check & save', 'Saved'];
@@ -42,7 +42,6 @@ export default function Scan({ products = [], onSaved, navigate }) {
   const [runId, setRunId] = useState(0);
   const [barcode, setBarcode] = useState({ code: '', product: null });
   const runRef = useRef(0);
-  const sourceRef = useRef('camera'); // where the picture came from: camera | upload | manual
 
   useEffect(() => {
     try {
@@ -109,7 +108,6 @@ export default function Scan({ products = [], onSaved, navigate }) {
 
   const manualEntry = () => {
     runRef.current++;
-    sourceRef.current = 'manual';
     setAnalysis({
       ocr: { text: '', confidence: null, lines: [] },
       parsed: { candidates: [], fields: {}, productNameGuess: '', productNameSuggestions: [], warnings: ['Reading was skipped. Enter the product details manually.'] },
@@ -125,7 +123,6 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setUploadError('');
     try {
       const img = await loadImageFile(file);
-      sourceRef.current = 'upload';
       analyze(img);
     } catch (err) {
       setUploadError(err.message);
@@ -136,11 +133,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setSaving(true);
     setSaveError('');
     try {
-      const source = sourceRef.current;
-      const record = await addProduct(values, {
-        photo: image,
-        scan: buildScanRecord(analysis, values, source),
-      });
+      const record = await addProduct(values);
       // Remembered in this browser too, in case the product is deleted later
       if (values.barcode) saveBarcode(values.barcode, values.name, '');
       setSaved(record);
@@ -177,7 +170,6 @@ export default function Scan({ products = [], onSaved, navigate }) {
         <section className="card">
           <CameraScanner
             onCapture={(img, meta) => {
-              sourceRef.current = 'camera';
               analyze(img, { code: meta?.barcode?.rawValue || '' });
             }}
             autoDetect={prefs.autoDetect}
@@ -287,15 +279,12 @@ export default function Scan({ products = [], onSaved, navigate }) {
           <div className="success-icon">✓</div>
           <h2>Product saved</h2>
           <p>
-            <strong>{saved.name}</strong> was saved{{ cloud: ' to your account', sqlserver: ' to SQL Server' }[saved.storage] || ''}.{' '}
+            <strong>{saved.name}</strong> was saved{saved.storage === 'sqlserver' ? ' to SQL Server' : ''}.{' '}
             {(() => {
               const info = getExpiryInfo(saved.expiryDate || saved.bestBeforeDate);
               return `Status: ${STATUS_LABELS[info.status]}${info.daysRemaining !== null ? ` (${formatDaysRemaining(info.daysRemaining)})` : ''}.`;
             })()}
           </p>
-          {saved.saveWarnings?.map((w) => (
-            <div key={w} className="notice notice-warn">The product was saved, but: {w}</div>
-          ))}
           <div className="actions center">
             <button className="btn btn-primary" onClick={backToCamera}>Scan next product</button>
             <button className="btn btn-secondary" onClick={() => navigate('products')}>View My Products</button>

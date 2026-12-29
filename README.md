@@ -3,9 +3,14 @@
 A local, browser-based prototype. Show a product to your laptop webcam and ExpiryGuard finds the
 date code by itself, reads the **product name** and the **manufacturing / expiry / best-before
 dates** from the same picture, and opens a review page where you confirm or correct them before
-saving. Reading the picture happens entirely on your laptop. Products are saved either in an
-optional **cloud database** (Supabase: your account, scan photos and scan history, on every
-device; see [Cloud database](#cloud-database-supabase)) or, without one, in this browser only.
+saving. Reading the picture happens entirely on your laptop.
+
+| Version | Where products are saved |
+|---|---|
+| **Main version:** `npm run dev` on http://localhost:5173 | SQL Server on this computer, visible in SSMS ([SQL Server](#sql-server-ssms)) |
+| **Online demo:** https://expiry-guard-dusky.vercel.app | only in the browser of whoever opens it |
+
+Both run the same code from `main`, so the pages and the dashboard are the same.
 
 - **Whole-product pictures:** no cropping needed. Every block of text in the photo is found
   and read separately, the small date code as well as the large product name.
@@ -32,7 +37,7 @@ device; see [Cloud database](#cloud-database-supabase)) or, without one, in this
 ## 2. Install and run
 
 ```bash
-cd C:\Users\mahma\projects\expiryguard
+cd expiryguard     # the project folder
 npm install        # installs React, Vite, Tesseract.js, ONNX Runtime Web; copies their files into public/
 npm run dev        # starts http://localhost:5173 and opens it in your browser
 ```
@@ -45,7 +50,8 @@ npm run preview      # serve the production build
 npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
 npm run test:inventory # dashboard numbers, tasks, CSV export, stock actions
-npm run test:storage # storage layer (browser mode) and the scan-history record
+npm run test:storage # browser storage, as used by the online demo
+npm run test:sqlserver # SQL Server storage (uses a temporary database)
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
 npm run test:model   # model parity (JS + ONNX vs PyTorch) + end-to-end accuracy on held-out images
 npm run compare:engines  # Tesseract vs trained model vs Auto (dates and product names)
@@ -127,44 +133,9 @@ A digit code is only taken as a date next to a date label on the same line (`M`,
 assumed and flagged). The year must be within 15 years of today. Batch numbers, prices and times are
 not read as dates.
 
-### Cloud database (Supabase)
-
-Optional. With it, products are saved in your account (PostgreSQL), together with the **photo** of each
-scan and a **scan history** (what was read, what you saved, and which fields you corrected). Without
-it, the app works as before with browser storage.
-
-1. Create a free project at https://supabase.com (any name and region).
-2. In the project: **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql),
-   and click **Run** (run it again after an update; it only adds what is missing). This creates the
-   `products`, `scans` and `stock_actions` tables, the private `scan-photos` bucket,
-   and the access rules (each user sees only their own data).
-3. **Project Settings → API** (or the **Connect** button): copy the *Project URL* and the *anon* /
-   *publishable* key.
-4. Copy `.env.example` to `.env.local` in the project folder and fill in both values:
-   ```
-   VITE_SUPABASE_URL=https://xxxx.supabase.co
-   VITE_SUPABASE_ANON_KEY=eyJ...
-   ```
-   Never use the `service_role` key here. `.env.local` is ignored by git.
-5. Restart `npm run dev`. The app asks you to **create an account** / **sign in** (email + password).
-   Products saved in this browser before are offered once: **Copy to my account** (the browser copy is
-   kept as a backup).
-
-What is stored:
-
-| Table | One row per | Main columns |
-|---|---|---|
-| `products` | saved product | name, mfg_date, expiry_date, best_before_date (`YYYY-MM-DD` or `YYYY-MM`), quantity, barcode, batch_no, category, unit_cost, ocr_text, photo_path, scan_date, updated_at |
-| `stock_actions` | stock change or finished task | product_id, action_type, quantity, note, created_at |
-| `scans` | saved scan | source (camera / upload / manual), ocr_text, ocr_confidence, `detected` (what the app read), `saved` (what you saved), `corrections` (fields you changed: detected vs saved), candidates (every date found), warnings, photo_path |
-| storage `scan-photos` | product photo | `<user id>/<product id>.jpg`, at most 1280 px |
-
-The `scans` table is the real-world test data the project was missing: for example, in the SQL editor
-`select corrections from scans where corrections <> '{}'` lists every date the app got wrong.
-
 ### SQL Server (SSMS)
 
-Optional, for a Windows PC with SQL Server. Every product you save goes into a SQL Server table that
+For a Windows PC with SQL Server. Without it the app uses browser storage. Every product you save goes into a SQL Server table that
 you can open in SQL Server Management Studio.
 
 1. In `.env.local` in the project folder (copy `.env.example` if it does not exist), set:
@@ -188,25 +159,9 @@ Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring So
 
 - Edits and deletions in the app change the table; changes made in SSMS show after reloading the app.
 - Products saved in this browser before are offered once: **Copy to SQL Server**.
-- While it is on, it is used instead of Supabase. Photos and scan history are not saved.
+- Photos of the products are not saved.
 - It works only on this computer with `npm run dev` or `npm run preview`, not on the Vercel site.
 - Tests: `npm run test:sqlserver` (uses a temporary database). Table: `database/sqlserver-schema.sql`.
-
-#### Copying website scans into SQL Server
-
-Products saved on the website (Supabase) can be copied to SQL Server on this computer:
-
-1. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local`, next to the `SQLSERVER_` lines.
-2. Run `npm run sync:login` once and sign in with your website account. The password is not saved; the
-   sign-in is kept in `%LOCALAPPDATA%\ExpiryGuard\supabase-session.json` (delete it to sign out).
-3. While `npm run dev` runs, products are copied every minute. `npm run sync` copies them right away.
-
-- One way only: nothing in Supabase is changed. Stock actions (the history) are not copied, only the
-  resulting quantity.
-- If a product was edited in both places, the newer edit is kept.
-- Deletions are not copied. A product deleted from SQL Server does not come back.
-- Only products saved while **signed in** on the website are in Supabase.
-- Tests: `npm run test:sync` (stand-in Supabase server, temporary database).
 
 ## 6. Project structure
 
@@ -214,19 +169,22 @@ Products saved on the website (Supabase) can be copied to SQL Server on this com
 src/
   components/   Dashboard, CameraScanner (live auto-detect), DateConfirmation, DateField,
                 ProductForm, ImageCropper, ProductTable, ProductCard, ProductDetails, AlertPanel, common
-  pages/        Home, Scan, Products, Alerts
+  pages/        Home, Scan, Products, Actions, Alerts
   services/     cameraService (getUserMedia), ocrService (Tesseract.js), dateCodeService (model in
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
                 zoomRead (enlarges small date codes),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
-                storageService (cloud database or localStorage), supabaseClient, authService,
+                storageService (SQL Server or localStorage), sqlServerClient,
+                inventoryAnalytics (dashboard numbers), sampleData, barcodeService,
                 reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),
                 dateCodeReader.js (regions -> lines -> model -> words with boxes),
                 ortEngine.js (ONNX Runtime inference), convnet.js (plain-JS inference, fallback),
                 dateCode.worker.js (Web Worker)
+server/         sqlServerPlugin (local API of npm run dev), sqlServer (the queries)
+database/       sqlserver-schema.sql (run by the app on first use)
 public/models/datecode/   trained model: datecode.onnx (ONNX Runtime) + model.json/weights.bin (JS engine)
 scripts/        copy-tesseract-assets.mjs (postinstall: Tesseract + ONNX Runtime files),
                 test-date-parser.mjs, test-scan-logic.mjs, test-datecode-model.mjs, compare-engines.mjs
@@ -270,14 +228,11 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 - If reading fails completely, use **Enter details manually**.
 
 **Data**
-- Without a cloud database (or with **Use without an account**), products are stored in this browser
-  only. Clearing site data or using a private window removes them, and other browsers or profiles
-  will not see them.
-- *"The database tables are missing"*: run `supabase/schema.sql` in the Supabase SQL editor.
-- *"Please confirm your email first"*: open the link Supabase sent, or turn off *Confirm email* in
-  Supabase → Authentication → Sign In / Providers → Email (fine for a prototype).
-- *Saved, but the photo upload failed*: the product and its dates are saved; check that the
-  `scan-photos` bucket exists (it is created by `schema.sql`).
+- The footer of every page says where products are saved. If it does not say *SQL Server* on
+  localhost, check `SQLSERVER_HOST` in `.env.local`, that the *SQL Server* service is running, and
+  restart `npm run dev`.
+- In the online demo products are stored in that browser only. Clearing site data or using a private
+  window removes them, and other browsers will not see them.
 
 ## 8. The trained date-code model
 

@@ -11,7 +11,10 @@ training/.tess-cache
 training/fullscenes
 training/realtest/web
 
-# local secrets (Supabase keys)
+# Visual Studio cache
+.vs
+
+# local settings
 .env
 .env.local
 .env.*.local

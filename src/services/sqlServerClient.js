@@ -5,7 +5,7 @@ let active = false;
 
 export const isSqlServerActive = () => active;
 
-/** Called once before the app starts. Stays off on a deployed site or without SQLSERVER_HOST. */
+/** Called once before the app starts. Stays off on the online demo or without SQLSERVER_HOST. */
 export async function initSqlServer() {
   if (!['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)) return;
   try {

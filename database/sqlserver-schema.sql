@@ -33,14 +33,6 @@ CREATE TABLE dbo.Products (
   LocalId             NVARCHAR(64) NULL -- id of a product copied from browser storage
 );
 
--- Which Supabase product became which row here (npm run sync). A row stays after its product is
--- deleted from dbo.Products, so that the next sync does not bring the product back.
-IF OBJECT_ID(N'dbo.CloudSync', N'U') IS NULL
-CREATE TABLE dbo.CloudSync (
-  CloudId   CHAR(36) NOT NULL CONSTRAINT PK_CloudSync PRIMARY KEY,
-  ProductId INT NOT NULL
-);
-
 -- Inventory columns, added to tables created before they existed.
 IF COL_LENGTH(N'dbo.Products', N'BatchNo') IS NULL
 ALTER TABLE dbo.Products ADD
