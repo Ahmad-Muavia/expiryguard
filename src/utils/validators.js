@@ -40,6 +40,11 @@ export function validateProduct(p) {
     if (!(c >= 0 && c <= 10000000)) errors.unitCost = 'Unit cost must be a number from 0 to 10,000,000.';
   }
   if (p.barcode && !/^[0-9A-Za-z .-]{1,32}$/.test(p.barcode)) errors.barcode = 'Barcode: use up to 32 digits or letters.';
+  if (p.cartonBarcode && !/^[0-9A-Za-z .-]{1,32}$/.test(p.cartonBarcode)) errors.cartonBarcode = 'Carton barcode: use up to 32 digits or letters.';
+  if (p.unitsPerCarton !== undefined && p.unitsPerCarton !== null && p.unitsPerCarton !== '') {
+    const n = Number(p.unitsPerCarton);
+    if (!Number.isInteger(n) || n < 1 || n > 10000) errors.unitsPerCarton = 'Units per carton must be a whole number from 1 to 10,000.';
+  }
   if (p.batchNo && String(p.batchNo).length > 40) errors.batchNo = 'Batch number is too long (max 40 characters).';
   if (p.category && String(p.category).length > 40) errors.category = 'Category is too long (max 40 characters).';
 

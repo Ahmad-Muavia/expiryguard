@@ -28,7 +28,7 @@ const SELECT = `SELECT ProductId, ProductName, Quantity,
   CONVERT(char(10), MfgDate, 23) AS Mfg, CONVERT(char(10), ExpiryDate, 23) AS Expiry,
   CONVERT(char(10), BestBeforeDate, 23) AS BestBefore, MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly,
   CONVERT(char(19), ScannedAt, 126) AS Scanned, CONVERT(char(19), UpdatedAt, 126) AS Updated, OcrText,
-  Barcode, BatchNo, Category, CAST(UnitCost AS FLOAT) AS UnitCost
+  Barcode, BatchNo, Category, CAST(UnitCost AS FLOAT) AS UnitCost, CartonBarcode, UnitsPerCarton
   FROM dbo.Products`;
 
 function fromRow(r) {
@@ -43,6 +43,8 @@ function fromRow(r) {
     batchNo: r.BatchNo || '',
     category: r.Category || '',
     unitCost: r.UnitCost,
+    cartonBarcode: r.CartonBarcode || '',
+    unitsPerCarton: r.UnitsPerCarton,
     ocrText: r.OcrText || '',
     scanDate: new Date(r.Scanned).toISOString(),
     updatedAt: r.Updated ? new Date(r.Updated).toISOString() : null,
@@ -67,9 +69,10 @@ function values(p) {
   const bb = toSqlDate(product.bestBeforeDate, true);
   return [product.name.trim(), product.quantity, mfg.date, exp.date, bb.date, mfg.monthOnly, exp.monthOnly, bb.monthOnly,
     text(product.barcode), text(product.batchNo), text(product.category),
-    [undefined, null, ''].includes(product.unitCost) ? null : Number(product.unitCost)];
+    numberOrNull(product.unitCost), text(product.cartonBarcode), numberOrNull(product.unitsPerCarton)];
 }
 
+const numberOrNull = (v) => ([undefined, null, ''].includes(v) ? null : Number(v));
 const text = (v) => String(v ?? '').trim() || null;
 
 function productId(id) {
@@ -134,9 +137,10 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       const localId = p?.localId ? String(p.localId).slice(0, 64) : null;
       const rows = await query(
         `INSERT INTO dbo.Products (ProductName, Quantity, MfgDate, ExpiryDate, BestBeforeDate,
-           MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, Barcode, BatchNo, Category, UnitCost, OcrText, ScannedAt, LocalId)
+           MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, Barcode, BatchNo, Category, UnitCost, CartonBarcode, UnitsPerCarton,
+           OcrText, ScannedAt, LocalId)
          OUTPUT inserted.ProductId
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM dbo.Products WHERE LocalId = ?)`,
         [...values(p), String(p.ocrText || ''), toLocalTime(p.scanDate), localId, localId]
       );
@@ -147,7 +151,7 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       await query(
         `UPDATE dbo.Products SET ProductName = ?, Quantity = ?, MfgDate = ?, ExpiryDate = ?, BestBeforeDate = ?,
            MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?,
-           Barcode = ?, BatchNo = ?, Category = ?, UnitCost = ?, UpdatedAt = ? WHERE ProductId = ?`,
+           Barcode = ?, BatchNo = ?, Category = ?, UnitCost = ?, CartonBarcode = ?, UnitsPerCarton = ?, UpdatedAt = ? WHERE ProductId = ?`,
         [...values(p), toLocalTime(), key]
       );
       return get(key);
@@ -155,9 +159,9 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
     async remove(id) {
       await query('DELETE FROM dbo.Products WHERE ProductId = ?', [productId(id)]);
     },
-    /** The newest 1,000 stock actions. */
+    /** The newest 10,000 stock actions. */
     async actions() {
-      const rows = await query(`SELECT TOP 1000 ActionId, ProductId, ActionType, Quantity, Note,
+      const rows = await query(`SELECT TOP 10000 ActionId, ProductId, ActionType, Quantity, Note,
         CONVERT(char(23), CreatedAt, 126) AS Created FROM dbo.StockActions ORDER BY ActionId DESC`);
       return rows.map((r) => ({
         id: String(r.ActionId), productId: String(r.ProductId), type: r.ActionType, quantity: r.Quantity, note: r.Note,
@@ -174,17 +178,38 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       await get(key);
       const rows = await query(
         `SET NOCOUNT ON; SET XACT_ABORT ON;
-         DECLARE @id INT = ?, @change INT = ?, @ok INT;
+         DECLARE @id INT = ?, @change INT = ?, @ok INT, @action INT;
          BEGIN TRAN;
          UPDATE dbo.Products SET Quantity = Quantity + @change, UpdatedAt = CASE WHEN @change = 0 THEN UpdatedAt ELSE SYSDATETIME() END
            WHERE ProductId = @id AND Quantity + @change >= 0;
          SET @ok = @@ROWCOUNT;
          IF @ok = 1 INSERT INTO dbo.StockActions (ProductId, ActionType, Quantity, Note) VALUES (@id, ?, ?, ?);
+         IF @ok = 1 SET @action = SCOPE_IDENTITY();
          COMMIT;
-         SELECT @ok AS Ok;`,
+         SELECT @ok AS Ok, @action AS ActionId;`,
         [key, effect * quantity, a.type, quantity, String(a.note || '').slice(0, 200)]
       );
       if (!rows[0]?.Ok) throw new StoreError(400, 'There are not that many units in stock.');
+      return { id: String(rows[0].ActionId) };
+    },
+    /** Take back an action: the quantity goes back and the action is deleted, together. */
+    async undoAction(id) {
+      const [a] = await query('SELECT ActionType, Quantity FROM dbo.StockActions WHERE ActionId = ?', [productId(id)]);
+      if (!a) throw new StoreError(404, 'This was already undone.');
+      const rows = await query(
+        `SET NOCOUNT ON; SET XACT_ABORT ON;
+         DECLARE @action INT = ?, @change INT = ?, @product INT, @ok INT = 0;
+         BEGIN TRAN;
+         SELECT @product = ProductId FROM dbo.StockActions WITH (UPDLOCK) WHERE ActionId = @action;
+         UPDATE dbo.Products SET Quantity = Quantity - @change, UpdatedAt = SYSDATETIME()
+           WHERE ProductId = @product AND Quantity - @change >= 0;
+         SET @ok = @@ROWCOUNT;
+         IF @ok = 1 DELETE FROM dbo.StockActions WHERE ActionId = @action;
+         COMMIT;
+         SELECT @ok AS Ok;`,
+        [Number(id), ACTION_EFFECT[a.ActionType] * a.Quantity]
+      );
+      if (!rows[0]?.Ok) throw new StoreError(400, 'Some of these units have already left the stock, so this cannot be undone.');
     },
   };
 }

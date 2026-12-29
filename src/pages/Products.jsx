@@ -5,7 +5,8 @@ import StockModal from '../components/StockModal.jsx';
 import ProductDetails from '../components/ProductDetails.jsx';
 import { Modal, ConfirmDialog } from '../components/common.jsx';
 import { withExpiryInfo } from '../services/reminderService.js';
-import { updateProduct, deleteProduct } from '../services/storageService.js';
+import { deleteProduct } from '../services/storageService.js';
+import { editProduct, importProductList, PRODUCT_LIST_TEMPLATE } from '../services/stockService.js';
 import { STATUS_LABELS } from '../utils/dateUtils.js';
 
 const ORDER = { expired: 0, today: 1, urgent: 2, soon: 3, safe: 4, unknown: 5 };
@@ -19,6 +20,9 @@ export default function Products({ products, onChanged, navigate, focusId }) {
   const [moving, setMoving] = useState(null); // product whose stock is changed
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+  const [grouped, setGrouped] = useState(true);
+  const [importing, setImporting] = useState(false);
+  const [imported, setImported] = useState(null);
 
   const enriched = useMemo(() => withExpiryInfo(products), [products]);
 
@@ -41,7 +45,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
     const q = query.trim().toLowerCase();
     return enriched
       .filter((p) => filter === 'all' || p.info.status === filter)
-      .filter((p) => !q || p.name.toLowerCase().includes(q) || [p.ocrText, p.batchNo, p.barcode, p.category].some((x) => (x || '').toLowerCase().includes(q)))
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || [p.ocrText, p.batchNo, p.barcode, p.cartonBarcode, p.category].some((x) => (x || '').toLowerCase().includes(q)))
       .sort((a, b) => ORDER[a.info.status] - ORDER[b.info.status] || (a.info.daysRemaining ?? 0) - (b.info.daysRemaining ?? 0));
   }, [enriched, query, filter]);
 
@@ -52,17 +56,34 @@ export default function Products({ products, onChanged, navigate, focusId }) {
 
   const startEdit = (p) => {
     setViewing(null);
-    setEditing({ id: p.id, values: { name: p.name, quantity: p.quantity ?? 1, barcode: p.barcode || '', batchNo: p.batchNo || '', category: p.category || '', unitCost: p.unitCost ?? '', mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
+    setEditing({ id: p.id, values: { name: p.name, quantity: p.quantity ?? 1, barcode: p.barcode || '', batchNo: p.batchNo || '', category: p.category || '', unitCost: p.unitCost ?? '', cartonBarcode: p.cartonBarcode || '', unitsPerCarton: p.unitsPerCarton ?? '', mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
   };
 
   const saveEdit = async (values) => {
     try {
-      await updateProduct(editing.id, values);
+      const others = await editProduct(editing.id, values);
       setEditing(null);
       onChanged();
-      setMessage('Product updated.');
+      setMessage(others ? `Product updated. Its name, category and carton details were also changed on ${others} other ${others === 1 ? 'batch' : 'batches'}.` : 'Product updated.');
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const importList = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = ''; // allow choosing the same file again
+    if (!file) return;
+    setImporting(true);
+    setError('');
+    setImported(null);
+    try {
+      setImported(await importProductList(await file.text()));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setImporting(false);
+      onChanged();
     }
   };
 
@@ -82,8 +103,23 @@ export default function Products({ products, onChanged, navigate, focusId }) {
     <div className="products-page">
       <div className="page-head">
         <h1>My products</h1>
-        <button className="btn btn-primary" onClick={() => navigate('scan')}>Scan product</button>
+        <div className="head-tools">
+          <a className="btn btn-link btn-sm" download="product-list-example.csv" href={`data:text/csv;charset=utf-8,${encodeURIComponent(PRODUCT_LIST_TEMPLATE)}`}>Example file</a>
+          <label className={`btn btn-secondary ${importing ? 'is-busy' : ''}`}>
+            {importing ? 'Importing…' : 'Import product list'}
+            <input type="file" accept=".csv,text/csv" onChange={importList} disabled={importing} hidden />
+          </label>
+          <button className="btn btn-primary" onClick={() => navigate('scan')}>Scan product</button>
+        </div>
       </div>
+      {imported && (
+        <div className={`notice ${imported.errors.length ? 'notice-warn' : 'notice-ok'}`} role="status">
+          {imported.added} products added, {imported.known} already known.{' '}
+          {imported.errors.slice(0, 5).map((x) => <div key={x}>{x}</div>)}
+          {imported.errors.length > 5 && <div>And {imported.errors.length - 5} more rows with problems.</div>}
+          <button className="btn btn-link btn-sm" onClick={() => setImported(null)}>Dismiss</button>
+        </div>
+      )}
 
       {message && <div className="notice notice-ok">{message}</div>}
       {error && <div className="notice notice-error">{error}</div>}
@@ -98,6 +134,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
             </option>
           ))}
         </select>
+        <label className="checkbox"><input type="checkbox" checked={grouped} onChange={(e) => setGrouped(e.target.checked)} /> One row per product</label>
       </div>
 
       {enriched.length === 0 ? (
@@ -108,11 +145,11 @@ export default function Products({ products, onChanged, navigate, focusId }) {
       ) : visible.length === 0 ? (
         <div className="card empty"><p>No products match your search or filter.</p></div>
       ) : (
-        <ProductTable products={visible} onView={setViewing} onEdit={startEdit} onDelete={setDeleting} onStock={setMoving} />
+        <ProductTable products={visible} grouped={grouped} onView={setViewing} onEdit={startEdit} onDelete={setDeleting} onStock={setMoving} />
       )}
 
       {moving && (
-        <StockModal product={moving} onClose={() => setMoving(null)} onSaved={async (msg) => { setMoving(null); setMessage(msg); await onChanged(); }} />
+        <StockModal product={moving} products={products} onClose={() => setMoving(null)} onSaved={async (msg) => { setMoving(null); setMessage(msg); await onChanged(); }} />
       )}
 
       {viewing && (

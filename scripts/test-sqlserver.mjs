@@ -82,6 +82,19 @@ try {
   // inventory fields and stock actions
   r = await call('POST', P, { name: 'Milk', quantity: 10, unitCost: 220.5, batchNo: 'B1', barcode: '8961002803001', category: 'Dairy', expiryDate: day(3) });
   const m = r.data;
+  r = await call('POST', P, { name: 'Sauce', quantity: 20, barcode: '8961234567897', cartonBarcode: '18961234567894', unitsPerCarton: 20 });
+  const c = r.data;
+  check('carton barcode and units per carton kept', c.cartonBarcode === '18961234567894' && c.unitsPerCarton === 20 && c.unitCost === null, r);
+  check('bad units per carton refused', (await call('POST', P, { name: 'x', unitsPerCarton: 0 })).status === 400);
+  const got = await call('POST', `${P}/${c.id}/actions`, { type: 'received', quantity: 40 });
+  const qty = async () => (await call('GET', P)).data.find((x) => x.id === c.id).quantity;
+  check('a delivery returns its action id', /^\d+$/.test(got.data.id) && (await qty()) === 60, got);
+  const undone = await Promise.all([0, 1].map(() => call('DELETE', `/api/sqlserver/actions/${got.data.id}`)));
+  check('undone once, also when asked twice at once', undone.filter((x) => x.status === 200).length === 1 && (await qty()) === 20, undone);
+  const more = await call('POST', `${P}/${c.id}/actions`, { type: 'received', quantity: 10 });
+  await call('POST', `${P}/${c.id}/actions`, { type: 'sold', quantity: 25 });
+  check('no undo when the units have left', (await call('DELETE', `/api/sqlserver/actions/${more.data.id}`)).status === 400 && (await qty()) === 5);
+  await call('DELETE', `${P}/${c.id}`);
   check('batch, barcode, category and cost kept', m.unitCost === 220.5 && m.batchNo === 'B1' && m.barcode === '8961002803001' && m.category === 'Dairy', r);
   [row] = await raw(database, `SELECT CAST(StockCost AS FLOAT) c FROM dbo.Products WHERE ProductId = ${m.id}`);
   check('StockCost is quantity x cost', row.c === 2205, row);

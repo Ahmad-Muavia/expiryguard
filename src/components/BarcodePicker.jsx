@@ -5,8 +5,9 @@ import { startCamera, stopStream, grabFrame } from '../services/cameraService.js
 /**
  * Barcode number with "Look up" and a camera scanner, for when the barcode is on another side of
  * the pack than the date. onLookup(code) finds the product; it returns true if one was found.
+ * children: shown under the message
  */
-export default function BarcodePicker({ value, onChange, onLookup, error, initialMessage = '' }) {
+export default function BarcodePicker({ value, onChange, onLookup, error, initialMessage = '', children }) {
   const [scanning, setScanning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState(initialMessage);
@@ -86,6 +87,7 @@ export default function BarcodePicker({ value, onChange, onLookup, error, initia
         <button type="button" className="btn btn-secondary btn-sm" disabled={scanning || busy} onClick={() => setScanning(true)}>Scan barcode</button>
       </div>
       {message && <div className="hint" role="status">{message}</div>}
+      {children}
       {error && <div className="error-text">{error}</div>}
     </div>
   );

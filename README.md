@@ -49,6 +49,7 @@ npm run build        # production build into dist/
 npm run preview      # serve the production build
 npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
+npm run test:stock     # same product or not, deliveries, sales over batches, category analysis
 npm run test:inventory # dashboard numbers, tasks, CSV export, stock actions
 npm run test:storage # browser storage, as used by the online demo
 npm run test:sqlserver # SQL Server storage (uses a temporary database)
@@ -97,7 +98,8 @@ JavaScript engine (same results, about 6x slower).
    - Something missed? **Crop & read again** reads just the part you select, and **Rotate & read
      again** handles sideways text. **Scan again** returns to the camera.
 5. **Confirm and Save Product**. It appears in **My Products**, and the dashboard updates.
-   **Scan next product** goes straight back to the live camera.
+   The camera is ready for the next product at once.
+   A handheld barcode scanner works too: click the barcode box on the scan page and scan.
 
 ## 5. Features
 
@@ -105,7 +107,10 @@ JavaScript engine (same results, about 6x slower).
 |---|---|
 | Dashboard | Stock by time to expiry in cost or units. Click a number, a category or a day (or drag across several days) to filter everything; search, sort, page and export the list. A row opens a side panel with shelf life, history and a form to record sales, removals, returns and deliveries. Several batches can be removed at once |
 | Action Center | Today's tasks, most urgent first; record units sold, removed, returned or received; mark tasks done; recent activity and recorded waste |
-| Product catalogue | A barcode saved once fills in the name, category and unit cost the next time (searched in your saved products first, then online in Open Food Facts) |
+| Product catalogue | A barcode saved once fills in the name, category, unit cost and units per carton the next time (searched in your saved products first, then online in Open Food Facts). The carton may have another barcode than the pack. **My Products → Import product list** adds products from a CSV file (from Excel: *Save as CSV*) before their first delivery |
+| Deliveries | Cartons x units per carton = units. The same product with the same expiry date is added to that batch; another expiry date starts a new batch, so older stock keeps its own date. The form says what saving will do; **Undo** takes back the last one. A name read from the picture that matches a saved product is confirmed by a person first |
+| Sales | A sale takes the batches that expire first, or only the chosen batch |
+| Category Analysis | Units sold in the last 30 days, how long the stock lasts, what to order, what sells slowly, and what will probably expire unsold, per category and product. Needs recorded sales |
 | Scan | Live webcam with automatic date detection (text outlined live, continues by itself), Capture now, camera switcher, photo upload, whole-picture reading with progress, crop/rotate & read again, raw OCR text |
 | Product name | Suggested from the largest text on the pack (two-line names joined, packaging text such as ingredients/price/address ignored, both engines combined); products saved before are recognised |
 | Date recognition | Pakistani label formats (day-first dates, DRAP `MM-YYYY`, `DDMMMYY`, bottle codes `M`/`E`/`P`). Labels MFG/MFD/Mfg. Date/DOM/Manufactured/PROD, EXP/Expiry/Expiration/Use by/Use before, BB/BBE/B.B/B.B.E/Best before, PKD/Packed on/Packing date; formats DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD, DD.MM.YYYY, MM/YYYY, YYYY/MM, MMM YYYY, DD MMM YYYY, MMM DD, YYYY, 2-digit years, and MM/YY only next to a label. Digit codes without separators: see [Digit codes](#digit-codes-and-day-first-reading) |
@@ -168,15 +173,16 @@ Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring So
 ```
 src/
   components/   Dashboard, CameraScanner (live auto-detect), DateConfirmation, DateField,
-                ProductForm, ImageCropper, ProductTable, ProductCard, ProductDetails, AlertPanel, common
-  pages/        Home, Scan, Products, Actions, Alerts
+                ProductForm, ImageCropper, ProductTable, ProductDetails, AlertPanel, common
+  pages/        Home, Scan, Products, Actions, Analysis, Alerts
   services/     cameraService (getUserMedia), ocrService (Tesseract.js), dateCodeService (model in
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
                 zoomRead (enlarges small date codes),
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
                 storageService (SQL Server or localStorage), sqlServerClient,
-                inventoryAnalytics (dashboard numbers), barcodeService,
+                inventoryAnalytics (dashboard numbers), categoryAnalysis, barcodeService,
+                catalogue (which batches are the same product), stockService (deliveries, sales, product list),
                 sampleData (sample stock of the online demo), reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),

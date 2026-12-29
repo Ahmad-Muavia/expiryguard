@@ -42,6 +42,12 @@ ALTER TABLE dbo.Products ADD
   UnitCost  DECIMAL(12,2) NULL,
   StockCost AS Quantity * UnitCost;
 
+-- Each row is one batch (one delivery date or expiry date). Batches of the same product share the barcode.
+IF COL_LENGTH(N'dbo.Products', N'UnitsPerCarton') IS NULL
+ALTER TABLE dbo.Products ADD
+  CartonBarcode  NVARCHAR(32) NULL, -- when the carton has another barcode than the pack
+  UnitsPerCarton INT NULL;
+
 -- A sold-out batch has quantity 0.
 IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Products_Quantity' AND definition LIKE N'%(1)%')
 BEGIN

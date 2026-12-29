@@ -1,4 +1,5 @@
 import { BarcodeDetector } from 'barcode-detector/pure';
+import { guessCategory } from './catalogue.js';
 
 let detector = null;
 
@@ -113,7 +114,7 @@ async function lookupOpenFoodFacts(barcode) {
     return {
       name: p.product_name || p.product_name_en || '',
       brand: p.brands || '',
-      quantity: p.quantity || '',
+      category: guessCategory(`${p.product_name || ''} ${(p.categories_tags || []).join(' ').replace(/en:|-/g, ' ')}`),
       imageUrl: p.image_front_small_url || '',
       barcode,
       source: 'Open Food Facts',

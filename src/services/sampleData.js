@@ -1,9 +1,11 @@
 // Sample stock for the online demo, which has no database. Every batch number starts with DEMO-.
-import { addProduct } from './storageService.js';
+import { addProduct, loadActions, loadProducts } from './storageService.js';
 import { isSqlServerActive } from './sqlServerClient.js';
 
 const PREFIX = 'DEMO-';
 const ADDED_KEY = 'expiryguard.demoStock.v1';
+const SALES_KEY = 'expiryguard.demoSales.v1';
+const ACTIONS_KEY = 'expiryguard.actions.v1';
 
 // name, category, unit cost, days until expiry of its batches
 const ITEMS = [
@@ -16,6 +18,9 @@ const ITEMS = [
   ['Paracetamol 500mg', 'Medicine', 35, [-12, 30, 400]], ['Cough syrup', 'Medicine', 145, [10, 200, 380]],
 ];
 
+// Units sold in the last 30 days, in the order of ITEMS
+const SOLD = [1200, 210, 60, 90, 720, 60, 45, 240, 120, 420, 900, 330, 45, 60, 150, 20, 75, 300, 45, 12];
+
 export function sampleProducts(today = new Date()) {
   const iso = (n) => {
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() + n);
@@ -23,7 +28,7 @@ export function sampleProducts(today = new Date()) {
   };
   return ITEMS.flatMap(([name, category, unitCost, days], i) =>
     days.map((d, j) => ({
-      name, category, unitCost,
+      name, category, unitCost, unitsPerCarton: 12, scanDate: new Date(today.getTime() - 40 * 86400000).toISOString(),
       quantity: 12 + ((i * 17 + j * 23) % 60),
       batchNo: `${PREFIX}${String(i * 3 + j + 1).padStart(3, '0')}`,
       barcode: `200000000${String(i + 1).padStart(4, '0')}`, // the 200 range is reserved for use inside a store
@@ -46,4 +51,22 @@ export async function addDemoStock(host) {
   const list = sampleProducts();
   for (const p of list) await addProduct(p);
   return list.length;
+}
+
+/** Past sales of the sample products, so the category analysis has something to show. Online demo only. */
+export async function addDemoSales(host, today = new Date()) {
+  if (!isOnlineDemo(host) || localStorage.getItem(SALES_KEY)) return 0;
+  localStorage.setItem(SALES_KEY, today.toISOString());
+  const samples = (await loadProducts()).filter((p) => p.batchNo.startsWith(PREFIX));
+  const sales = ITEMS.flatMap(([name], i) => {
+    const batch = samples.find((p) => p.name === name);
+    if (!batch) return [];
+    return Array.from({ length: 15 }, (_, n) => ({
+      id: `demo-sale-${i}-${n}`, productId: batch.id, type: 'sold', quantity: Math.floor(SOLD[i] / 15) + (n < SOLD[i] % 15 ? 1 : 0),
+      note: 'Sample sale', createdAt: new Date(today.getTime() - (n * 2 + 1) * 86400000).toISOString(),
+    })).filter((x) => x.quantity > 0);
+  });
+  const all = [...sales, ...(await loadActions())].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  localStorage.setItem(ACTIONS_KEY, JSON.stringify(all));
+  return sales.length;
 }

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import StockForm from './StockForm.jsx';
 import { formatMoney, recommend, stockCost } from '../services/inventoryAnalytics.js';
 import { loadActions } from '../services/storageService.js';
 import { daysBetween, effectiveExpiryDate, formatDate, formatDateTime, startDateOf } from '../utils/dateUtils.js';
 import { ACTION_EFFECT, ACTION_LABELS, quantityOf } from '../utils/stock.js';
+import { expiryOf, groupOf } from '../services/catalogue.js';
 
 /** How much of the shelf life is used, 0 to 1, or null when a date is missing. */
 function lifeUsed(mfg, expiry) {
@@ -22,7 +23,7 @@ function headline(days) {
 }
 
 /** Side panel for one batch: shelf life, stock movements and history, next to the list. */
-export default function StockPanel({ product, position, onStep, onClose, onChanged, onOpenRecord }) {
+export default function StockPanel({ product, products, onOpen, position, onStep, onClose, onChanged, onOpenRecord }) {
   const [history, setHistory] = useState([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -49,6 +50,9 @@ export default function StockPanel({ product, position, onStep, onClose, onChang
   }, [onClose]);
 
   const have = quantityOf(product);
+  const group = useMemo(() => groupOf(products, { id }), [products, id]);
+  const batches = (group?.items || []).filter((p) => quantityOf(p) > 0 || p.id === id)
+    .sort((x, y) => (expiryOf(x) || '9').localeCompare(expiryOf(y) || '9'));
   const cost = stockCost(product);
   const expiry = product.expiryDate || product.bestBeforeDate;
   const used = lifeUsed(product.mfgDate, expiry);
@@ -92,10 +96,24 @@ export default function StockPanel({ product, position, onStep, onClose, onChang
         </dl>
         <p className="next-step"><span className="muted">Suggested</span> {have ? recommend(info) : 'Nothing left in stock'}</p>
 
+        {batches.length > 1 && (
+          <>
+            <h3>Batches of this product: {group.units.toLocaleString('en-US')} units</h3>
+            <ul className="history batches">
+              {batches.map((p) => (
+                <li key={p.id} className={p.id === id ? 'strong' : ''}>
+                  {p.id === id ? <span>{formatDate(expiryOf(p))} (this one)</span> : <button type="button" className="btn-plain" onClick={() => onOpen(p.id)}>{formatDate(expiryOf(p))}</button>}
+                  <span>{quantityOf(p)}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
         <h3>Record a stock movement</h3>
         {message && <div className="notice notice-ok" role="status">{message}</div>}
         <StockForm
-          key={`${id}|${have}`} product={product} initialType={have === 0 ? 'received' : expired ? 'removed' : 'sold'}
+          key={`${id}|${have}`} product={product} products={products} initialType={have === 0 ? 'received' : expired ? 'removed' : 'sold'}
           onSaved={async (msg) => { setMessage(msg); await Promise.all([onChanged(), loadHistory()]); }}
         />
 

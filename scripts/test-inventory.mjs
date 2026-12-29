@@ -1,7 +1,8 @@
 // Dashboard numbers, tasks, CSV and browser-mode stock actions: `npm run test:inventory`
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
-const { analyze, timeline, sortRows, buildTasks, toCsv, findInCatalogue, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
+const { analyze, timeline, sortRows, buildTasks, toCsv, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
+const { findInCatalogue } = await import('../src/services/catalogue.js');
 const { addProduct, loadProducts, recordAction, loadActions, deleteProduct } = await import('../src/services/storageService.js');
 const { withExpiryInfo, getAlerts } = await import('../src/services/reminderService.js');
 

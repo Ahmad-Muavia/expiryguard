@@ -150,11 +150,3 @@ export function toCsv(rows) {
   ]);
   return `\uFEFF${[head, ...lines].map((l) => l.map(csvCell).join(',')).join('\r\n')}\r\n`;
 }
-
-/** The newest saved product with this barcode fills in the next one: the store's own catalogue. */
-export function findInCatalogue(products, barcode) {
-  const same = products.filter((p) => p.barcode && p.barcode === barcode);
-  if (!same.length) return null;
-  const p = same.reduce((a, b) => ((b.scanDate || '') > (a.scanDate || '') ? b : a));
-  return { barcode, name: p.name, category: p.category || '', unitCost: p.unitCost ?? '', source: 'Your saved products' };
-}

@@ -15,7 +15,7 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
  * "Capture now" takes the sharpest of several frames immediately.
  * The stream stops when this component unmounts.
  */
-export default function CameraScanner({ onCapture, autoDetect = true, onAutoDetectChange }) {
+export default function CameraScanner({ onLookup = lookupBarcode, onCapture, autoDetect = true, onAutoDetectChange }) {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
   const doneRef = useRef(false);
@@ -29,6 +29,8 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
   const [live, setLive] = useState({ state: 'loading', message: 'Loading the date-code model…' });
   const [overlay, setOverlay] = useState(null); // { w, h, boxes: [{ x0, y0, x1, y1, date }] }
   const [barcodeInfo, setBarcodeInfo] = useState(null); // { rawValue, product: { name, brand, ... } | null }
+  const lookupRef = useRef(onLookup);
+  lookupRef.current = onLookup;
   const barcodeRef = useRef(null); // persists found barcode across frames
   const [hasBarcodeApi, setHasBarcodeApi] = useState(true);
 
@@ -152,7 +154,7 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
         if (barcodeResult && !barcodeRef.current) {
           barcodeRef.current = barcodeResult;
           setBarcodeInfo({ rawValue: barcodeResult.rawValue, product: null, looking: true });
-          lookupBarcode(barcodeResult.rawValue).then((product) => {
+          lookupRef.current(barcodeResult.rawValue).then((product) => {
             if (!stop) {
               barcodeRef.current = { ...barcodeResult, product };
               setBarcodeInfo({ rawValue: barcodeResult.rawValue, product, looking: false });
@@ -263,7 +265,7 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
           <span className="barcode-value">{barcodeInfo.rawValue}</span>
           {barcodeInfo.looking && <span className="muted">Looking up product…</span>}
           {barcodeInfo.product?.name && <span className="barcode-name">{barcodeInfo.product.name}{barcodeInfo.product.brand ? ` · ${barcodeInfo.product.brand}` : ''}</span>}
-          {barcodeInfo.product === null && !barcodeInfo.looking && <span className="muted">Product not found in database</span>}
+          {barcodeInfo.product === null && !barcodeInfo.looking && <span className="muted">New barcode</span>}
         </div>
       )}
 

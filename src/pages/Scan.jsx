@@ -5,11 +5,10 @@ import ImageCropper from '../components/ImageCropper.jsx';
 import { analyzeImage, ENGINE_LABELS, PRINT_TYPES } from '../services/scanPipeline.js';
 import { rotate90, loadImageFile } from '../services/imageProcessing.js';
 import { detectBarcodeFromDataUrl, lookupBarcode, saveBarcode } from '../services/barcodeService.js';
-import { findInCatalogue } from '../services/inventoryAnalytics.js';
-import { addProduct } from '../services/storageService.js';
-import { getExpiryInfo, STATUS_LABELS, formatDaysRemaining } from '../utils/dateUtils.js';
+import { findInCatalogue } from '../services/catalogue.js';
+import { receiveStock, undoReceipt } from '../services/stockService.js';
 
-const STEPS = ['Show product', 'Reading', 'Check & save', 'Saved'];
+const STEPS = ['Show product', 'Reading', 'Check & save'];
 const LOOKUP_MS = 4000;
 const PREFS_KEY = 'expiryguard.scanPrefs.v1';
 
@@ -23,17 +22,19 @@ function loadPrefs() {
 
 /**
  * Scan flow: live camera (auto-detects the date) or uploaded photo → automatic reading of the
- * whole picture (dates + product name) → check & correct → saved.
+ * whole picture (dates + product name) → check & correct → saved, and straight back to the camera.
  * The camera is unmounted outside the "camera" stage, which stops the webcam.
  */
 export default function Scan({ products = [], onSaved, navigate }) {
   const [prefs, setPrefs] = useState(loadPrefs);
-  const [stage, setStage] = useState('camera'); // camera | analyzing | review | saved
+  const [stage, setStage] = useState('camera'); // camera | analyzing | review
   const [image, setImage] = useState(null);
   const [analysis, setAnalysis] = useState(null); // { ocr, parsed }
   const [progress, setProgress] = useState({ status: '', progress: 0 });
   const [analyzeError, setAnalyzeError] = useState('');
-  const [saved, setSaved] = useState(null);
+  const [saved, setSaved] = useState(null); // the last delivery: { id, at, units, message, undo }
+  const [undoing, setUndoing] = useState(false);
+  const [typedCode, setTypedCode] = useState('');
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState('');
   const [showRaw, setShowRaw] = useState(false);
@@ -106,6 +107,32 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setStage('camera');
   };
 
+  /** A typed barcode, or one from a handheld scanner (it types the number and presses Enter). */
+  const enterCode = async (e) => {
+    e.preventDefault();
+    const code = typedCode.trim();
+    if (!code) return;
+    setTypedCode('');
+    const run = runRef.current;
+    const product = await Promise.race([lookup(code), new Promise((r) => setTimeout(() => r(null), LOOKUP_MS))]);
+    if (runRef.current !== run) return; // a scan started in the meantime
+    setBarcode({ code, product });
+    manualEntry();
+  };
+
+  const undo = async () => {
+    setUndoing(true);
+    try {
+      await undoReceipt(saved.undo);
+      setSaved({ message: `Undone: ${saved.message}` });
+    } catch (err) {
+      setSaved({ ...saved, undo: null, error: err.message });
+    } finally {
+      setUndoing(false);
+      onSaved();
+    }
+  };
+
   const manualEntry = () => {
     runRef.current++;
     setAnalysis({
@@ -133,12 +160,12 @@ export default function Scan({ products = [], onSaved, navigate }) {
     setSaving(true);
     setSaveError('');
     try {
-      const record = await addProduct(values);
+      const { record, message, undo: undoInfo } = await receiveStock(values);
       // Remembered in this browser too, in case the product is deleted later
       if (values.barcode) saveBarcode(values.barcode, values.name, '');
-      setSaved(record);
-      onSaved();
-      setStage('saved');
+      setSaved({ id: record.id, at: Date.now(), units: Number(values.quantity), message, undo: undoInfo });
+      await onSaved();
+      backToCamera();
     } catch (err) {
       setSaveError(err.message);
     } finally {
@@ -146,7 +173,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
     }
   };
 
-  const stepIndex = { camera: 0, analyzing: 1, review: 2, saved: 3 }[stage];
+  const stepIndex = { camera: 0, analyzing: 1, review: 2 }[stage];
   const pct = Math.round((progress.progress || 0) * 100);
   const uploadButton = (label) => (
     <label className="btn btn-secondary">
@@ -166,18 +193,31 @@ export default function Scan({ products = [], onSaved, navigate }) {
         ))}
       </ol>
 
+      {stage === 'camera' && saved && (
+        <div className={`notice ${saved.error ? 'notice-error' : 'notice-ok'} saved-note`} role="status">
+          <span>{saved.message}{saved.error && ` ${saved.error}`}</span>
+          {saved.undo && <button className="btn btn-secondary btn-sm" disabled={undoing} onClick={undo}>{undoing ? 'Undoing…' : 'Undo'}</button>}
+          <button className="btn btn-link btn-sm" onClick={() => navigate('products')}>View products</button>
+        </div>
+      )}
+
       {stage === 'camera' && (
         <section className="card">
           <CameraScanner
             onCapture={(img, meta) => {
               analyze(img, { code: meta?.barcode?.rawValue || '' });
             }}
+            onLookup={lookup}
             autoDetect={prefs.autoDetect}
             onAutoDetectChange={(v) => setPrefs((p) => ({ ...p, autoDetect: v }))}
           />
           <div className="upload-row">
             <span className="muted">or read a saved photo of the product:</span>
             {uploadButton('Upload Image')}
+            <form className="code-entry" onSubmit={enterCode}>
+              <input type="text" value={typedCode} maxLength={32} placeholder="Barcode or handheld scanner" aria-label="Barcode, typed or from a handheld scanner" onChange={(e) => setTypedCode(e.target.value)} />
+              <button className="btn btn-secondary" disabled={!typedCode.trim()}>Find</button>
+            </form>
             <button className="btn btn-link btn-sm" onClick={manualEntry}>Enter details manually</button>
           </div>
           {uploadError && <div className="notice notice-error">{uploadError}</div>}
@@ -269,27 +309,9 @@ export default function Scan({ products = [], onSaved, navigate }) {
           </aside>
           <div className="review-main">
             {saveError && <div className="notice notice-error">{saveError}</div>}
-            <DateConfirmation key={runId} parsed={analysis.parsed} ocr={analysis.ocr} onSave={handleSave} onCancel={backToCamera} saving={saving} barcode={barcode.code} found={barcode.product} onLookup={lookup} />
+            <DateConfirmation key={runId} parsed={analysis.parsed} ocr={analysis.ocr} onSave={handleSave} onCancel={backToCamera} saving={saving} barcode={barcode.code} found={barcode.product} onLookup={lookup} products={products} lastSaved={saved?.undo ? saved : null} />
           </div>
         </div>
-      )}
-
-      {stage === 'saved' && saved && (
-        <section className="card success">
-          <div className="success-icon">✓</div>
-          <h2>Product saved</h2>
-          <p>
-            <strong>{saved.name}</strong> was saved{saved.storage === 'sqlserver' ? ' to SQL Server' : ''}.{' '}
-            {(() => {
-              const info = getExpiryInfo(saved.expiryDate || saved.bestBeforeDate);
-              return `Status: ${STATUS_LABELS[info.status]}${info.daysRemaining !== null ? ` (${formatDaysRemaining(info.daysRemaining)})` : ''}.`;
-            })()}
-          </p>
-          <div className="actions center">
-            <button className="btn btn-primary" onClick={backToCamera}>Scan next product</button>
-            <button className="btn btn-secondary" onClick={() => navigate('products')}>View My Products</button>
-          </div>
-        </section>
       )}
     </div>
   );

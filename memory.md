@@ -35,6 +35,22 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Cartons, batches per product, category analysis
+
+- **What:** deliveries by carton; same barcode + same expiry adds to the batch, another expiry starts a
+  new one; undo; carton barcodes; sales take the first to expire; product list import; category guessed
+  from the name; one row per product in My Products; new Category Analysis page. The scan page goes
+  straight back to the camera after saving. The website's sample stock also gets sample sales.
+- **Why:** requested: less work for the person scanning, correct dates per delivery, analysis per category.
+- **Files:** new `catalogue.js`, `stockService.js`, `categoryAnalysis.js`, `Analysis.jsx`,
+  `scripts/test-stock.mjs`; `DateConfirmation`, `ProductForm`, `ProductTable`, `StockForm`, `StockPanel`,
+  `Scan`, `Products`, `storageService.js`, `sampleData.js`, `server/`, `sqlserver-schema.sql`.
+- **Database:** two new columns that may be empty, `CartonBarcode` and `UnitsPerCarton`, added on first use.
+- **Tested:** all suites, build, and the full flow in Edge with SQL Server (temporary database) and with
+  browser storage. Not tested: a real webcam and a handheld scanner.
+- **Review notes:** without a barcode, products are matched by exact name after a person confirms it. The
+  analysis is a simple average, not a forecast.
+
 ### 2026-12-29 – Dashboard redesigned as a working stock screen
 
 - **What:** the dashboard's numbers, day/week chart, category list and stock list now filter each

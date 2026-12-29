@@ -123,6 +123,7 @@ export default function Actions({ products, onChanged, navigate }) {
       {moving && (
         <StockModal
           product={moving.product}
+          products={products}
           initialType={moving.type}
           onClose={() => setMoving(null)}
           onSaved={async (msg) => {

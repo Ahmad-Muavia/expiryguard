@@ -3,6 +3,9 @@ import ProductForm from './ProductForm.jsx';
 import { LABEL_TYPES } from '../services/dateParser.js';
 import { formatDate } from '../utils/dateUtils.js';
 import BarcodePicker from './BarcodePicker.jsx';
+import { detailsOf, expiryOf, groupProducts, guessCategory, matchProduct, planReceipt } from '../services/catalogue.js';
+import { effectiveExpiryDate, startOfDay } from '../utils/dateUtils.js';
+import { quantityOf } from '../utils/stock.js';
 
 // form field <-> parser label type
 const FIELD_FOR_TYPE = { mfg: 'mfgDate', exp: 'expiryDate', bb: 'bestBeforeDate' };
@@ -10,12 +13,22 @@ const FIELD_NAMES = { mfgDate: 'Manufacturing', expiryDate: 'Expiry', bestBefore
 
 const valueOf = (c) => (c && c.selected !== null ? c.interpretations[c.selected].value : '');
 
+/** Form values of a saved product. A carton code means whole cartons, the pack's own code single packs. */
+function filledFrom(p) {
+  const cartons = p.singlePack ? 0 : 1;
+  return {
+    name: p.name, category: p.category || guessCategory(p.name), unitCost: p.unitCost ?? '', barcode: p.barcode, cartonBarcode: p.cartonBarcode,
+    unitsPerCarton: p.unitsPerCarton || '', cartons, quantity: cartons && p.unitsPerCarton ? Number(p.unitsPerCarton) : 1,
+  };
+}
+
 /**
  * Review screen after OCR: shows detected dates, lets the user resolve ambiguity,
  * assign dates to fields, edit everything, and finally save.
  * barcode / found: the barcode seen while scanning and the product it belongs to (or null)
+ * products: all saved batches, to recognise the product; lastSaved: { id, at, units } of the previous scan
  */
-export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving, barcode = '', found = null, onLookup }) {
+export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving, barcode = '', found = null, onLookup, products = [], lastSaved = null }) {
   const [candidates, setCandidates] = useState(() => parsed.candidates.map((c) => ({ ...c })));
 
   // Which candidate currently feeds each form field
@@ -30,10 +43,14 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
     return {
       name: found?.name || parsed.productNameGuess || '',
       quantity: 1,
+      cartons: 1,
       barcode,
+      cartonBarcode: '',
+      unitsPerCarton: '',
       batchNo: '',
-      category: found?.category || '',
+      category: found?.category || guessCategory(found?.name || parsed.productNameGuess),
       unitCost: found?.unitCost ?? '',
+      ...(found?.unitsPerCarton !== undefined ? filledFrom(found) : {}),
       mfgDate: valueOf(byId(parsed.fields.mfg)),
       expiryDate: valueOf(byId(parsed.fields.exp)),
       bestBeforeDate: valueOf(byId(parsed.fields.bb)),
@@ -43,14 +60,37 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
   // The barcode says exactly which product it is, so its name replaces one read from the picture.
   const lookup = useCallback(async (code) => {
     const p = await onLookup(code);
-    if (p?.name) setValues((v) => ({ ...v, name: p.name, category: p.category || v.category, unitCost: v.unitCost === '' ? p.unitCost ?? '' : v.unitCost }));
+    if (p?.unitsPerCarton !== undefined) setValues((v) => ({ ...v, ...filledFrom(p) }));
+    else if (p?.name) setValues((v) => ({ ...v, name: p.name, category: p.category || guessCategory(p.name) || v.category }));
+    if (p?.name) setNameFrom('barcode');
     return !!p?.name;
   }, [onLookup]);
+
+  // A name read from the picture can be wrong, so a match by name alone is confirmed by a person.
+  const [nameFrom, setNameFrom] = useState(found ? 'barcode' : 'picture'); // picture | barcode | user
+  const [categoryTouched, setCategoryTouched] = useState(false);
+  const groups = useMemo(() => groupProducts(products), [products]);
+  const code = values.barcode || '';
+  const byName = useMemo(() => matchProduct(products, { name: values.name, barcode: '' }), [products, values.name]);
+  const plan = useMemo(() => planReceipt(products, values), [products, values]);
+  const linkable = groups.filter((g) => !code || !g.barcode || !g.cartonBarcode).sort((a, b) => a.name.localeCompare(b.name));
+  const known = !!plan.group && nameFrom !== 'picture';
+  const ask = nameFrom === 'picture' && byName && (plan.group === null || plan.group.name === byName.name) && (!code || !byName.barcode || !byName.cartonBarcode) ? byName : null;
+  // Fixed when the screen opens or a product is chosen, so the form does not jump while typing.
+  const [compact, setCompact] = useState(() => found?.unitsPerCarton !== undefined);
+
+  const linkTo = (group) => {
+    setValues((v) => ({ ...v, ...filledFrom(detailsOf(group, v.barcode)) }));
+    setNameFrom('user');
+    setCompact(true);
+  };
 
   const cById = (id) => candidates.find((c) => c.id === id);
 
   const handleFieldChange = (key, val) => {
-    setValues((v) => ({ ...v, [key]: val }));
+    setValues((v) => ({ ...v, [key]: val, ...(key === 'name' && !categoryTouched && !v.category ? { category: guessCategory(val) } : {}) }));
+    if (key === 'name') setNameFrom('user');
+    if (key === 'category') setCategoryTouched(true);
     if (key in assigned) setAssigned((a) => ({ ...a, [key]: null })); // manual edit detaches from OCR
   };
 
@@ -82,7 +122,9 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
     const c = id && cById(id);
     return c && c.selected === null && !values[field];
   });
-  const blockingError = unresolvedAssigned.length
+  const blockingError = ask
+    ? `Answer the question first: is this ${ask.name}?`
+    : unresolvedAssigned.length
     ? `Choose the correct reading for the ambiguous ${unresolvedAssigned.map(([f]) => FIELD_NAMES[f].toLowerCase()).join(' and ')} date (see "Detected dates"), or enter it manually.`
     : '';
 
@@ -117,13 +159,44 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
     [assigned, candidates, values]
   );
 
+  const read = !!ocr?.lines?.length || !!ocr?.text || candidates.length > 0; // nothing to report when typed in
+  const added = Number(values.quantity) || 0;
+  const units = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'unit' : 'units'}`;
+  const expiry = expiryOf(values);
+  const isPast = expiry && effectiveExpiryDate(expiry) < startOfDay();
+  const others = plan.group?.items.filter((p) => quantityOf(p) > 0 && p !== plan.batch) || [];
+  const again = lastSaved && plan.batch?.id === lastSaved.id && Date.now() - lastSaved.at < 120000;
+  const notice = !values.name.trim() || ask ? null : (
+    <div className={`notice ${isPast || again ? 'notice-warn' : 'notice-info'} flush`} role="status">
+      {isPast && <div><strong>This date has already passed.</strong> Check the date before you accept the delivery.</div>}
+      {again && <div><strong>You added {units(lastSaved.units)} to this batch a moment ago.</strong> Save only if this is another carton.</div>}
+      {plan.kind === 'new-product' && <div>New product. {units(added)} will be saved.</div>}
+      {plan.kind === 'merge' && <div>Same product and same expiry date: {units(quantityOf(plan.batch))} + {added.toLocaleString('en-US')} = <strong>{units(quantityOf(plan.batch) + added)}</strong> in this batch.</div>}
+      {(plan.kind === 'new-batch' || plan.kind === 'fill') && (
+        <div>
+          New batch of {units(added)} of <strong>{plan.group.name}</strong>{expiry ? `, expires ${formatDate(expiry)}` : ''}.
+          {others.length > 0 && ` Also in stock: ${others.slice(0, 3).map((p) => `${quantityOf(p)} ${expiryOf(p) ? `expiring ${formatDate(expiryOf(p))}` : 'without a date'}`).join(', ')}${others.length > 3 ? ` and ${others.length - 3} more batches` : ''}.`}
+        </div>
+      )}
+    </div>
+  );
+
   const icon = { ok: '✓', warn: '⚠', error: '✗', info: '✎', muted: '–' };
 
   return (
     <div className="confirmation">
       <section className="card">
-        <h3>Confirm product details</h3>
-        <p className="muted small">Check every field against the product. Correct anything that is wrong, then save.</p>
+        <h3>{compact ? values.name : 'Confirm product details'}</h3>
+        <p className="muted small">
+          {compact ? 'Known product. Check the number of cartons and the expiry date, then save.' : 'Check every field against the product. Correct anything that is wrong, then save.'}
+        </p>
+        {ask && (
+          <div className="notice notice-warn ask">
+            <span>Is this <strong>{ask.name}</strong>, which you already have?</span>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => linkTo(ask)}>Yes</button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => { setValues((v) => ({ ...v, name: '', category: '' })); setNameFrom('user'); document.getElementById('pf-name')?.focus(); }}>No, another product</button>
+          </div>
+        )}
         <ProductForm
           values={values}
           top={(errors) => (
@@ -133,16 +206,30 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
               onLookup={lookup}
               error={errors.barcode}
               initialMessage={barcode ? (found ? `Recognised by its barcode (${found.source}).` : 'New barcode. Type the name once; it is remembered for next time.') : ''}
-            />
+            >
+              {!known && !ask && linkable.length > 0 && (code ? !matchProduct(products, { barcode: code, name: '' }) : !values.name) && (
+                <select
+                  aria-label="This barcode or pack belongs to a product you already have" value=""
+                  onChange={(e) => { const g = linkable[Number(e.target.value)]; if (g) linkTo(g); }}
+                >
+                  <option value="">New product, or choose one you already have…</option>
+                  {linkable.map((g, i) => <option key={g.items[0].id} value={i}>{g.name}</option>)}
+                </select>
+              )}
+            </BarcodePicker>
           )}
           onChange={handleFieldChange}
+          receiving
+          compact={compact}
+          notice={notice}
           onSubmit={(v) => onSave({ ...v, ocrText: ocr?.text || '' })}
-          submitLabel={saving ? 'Saving…' : 'Confirm and Save Product'}
+          submitLabel={saving ? 'Saving…' : `Save ${units(added)}`}
           busy={saving}
           onCancel={onCancel}
           blockingError={blockingError}
           nameSuggestions={parsed.productNameSuggestions || []}
           hints={{
+            category: !categoryTouched && !found && !plan.group && values.category && values.category === guessCategory(values.name) ? 'Suggested from the name. Check it once; it is remembered.' : '',
             name: found
               ? ''
               : parsed.productNameGuess
@@ -153,7 +240,7 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
           }}
         />
       </section>
-      <section className="card">
+      {read && <section className="card">
         <h3>Date recognition status</h3>
         <ul className="status-list">
           {statusRows.map((r) => (
@@ -170,9 +257,9 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
             ))}
           </ul>
         )}
-      </section>
+      </section>}
 
-      <section className="card">
+      {read && <section className="card">
         <h3>Detected dates ({candidates.length})</h3>
         {candidates.length === 0 && <p className="muted">No dates were found in the text. Enter the dates manually below.</p>}
         <div className="candidates">
@@ -233,8 +320,7 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
             );
           })}
         </div>
-      </section>
-
+      </section>}
     </div>
   );
 }

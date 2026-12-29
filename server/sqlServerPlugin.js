@@ -51,7 +51,10 @@ export function createHandler(store) {
       if (route === 'PUT products/id') return send(200, await store.update(id, await readJson(req)));
       if (route === 'GET actions') return send(200, await store.actions());
       if (route === 'POST products/id/actions') {
-        await store.recordAction(id, await readJson(req));
+        return send(200, await store.recordAction(id, await readJson(req)));
+      }
+      if (route === 'DELETE actions/id') {
+        await store.undoAction(id);
         return send(200, null);
       }
       if (route === 'DELETE products/id') {

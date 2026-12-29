@@ -20,7 +20,9 @@ export default function ProductDetails({ product, onEdit, onDelete }) {
         <dt>Category</dt>
         <dd>{product.category || '—'}</dd>
         <dt>Barcode</dt>
-        <dd>{product.barcode || '—'}</dd>
+        <dd>{product.barcode || '—'}{product.cartonBarcode && ` (carton: ${product.cartonBarcode})`}</dd>
+        <dt>Units per carton</dt>
+        <dd>{product.unitsPerCarton || '—'}</dd>
         <dt>Manufacturing date</dt>
         <dd>{formatDate(product.mfgDate)}</dd>
         <dt>Expiry date</dt>

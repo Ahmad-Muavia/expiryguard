@@ -274,7 +274,7 @@ export default function Dashboard({ products, onChanged, navigate }) {
 
       {opened && (
         <StockPanel
-          product={opened} position={index >= 0 ? { index, count: rows.length } : null} onStep={step}
+          product={opened} products={products} onOpen={setOpenId} position={index >= 0 ? { index, count: rows.length } : null} onStep={step}
           onClose={closePanel} onChanged={onChanged} onOpenRecord={() => navigate('products', opened.id)}
         />
       )}

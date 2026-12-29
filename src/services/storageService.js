@@ -2,7 +2,8 @@
 // browser storage (localStorage), e.g. on the deployed demo.
 //
 // All functions are async. Products always have the same shape in the app:
-//   { id, name, quantity, barcode, batchNo, category, unitCost (number or null), mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
+//   { id, name, quantity, barcode, batchNo, category, unitCost (number or null),
+//     cartonBarcode, unitsPerCarton (number or null), mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
 //     expiryStatus }   dates: 'YYYY-MM-DD', 'YYYY-MM' or ''
 import { getExpiryInfo } from '../utils/dateUtils.js';
 import { ACTION_EFFECT, quantityOf, validateAction } from '../utils/stock.js';
@@ -51,6 +52,8 @@ function newId() {
   return `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const numberOrNull = (v) => ([undefined, null, ''].includes(v) ? null : Number(v));
+
 function clean(input) {
   return {
     name: (input.name || '').trim(),
@@ -58,7 +61,9 @@ function clean(input) {
     barcode: (input.barcode || '').trim(),
     batchNo: (input.batchNo || '').trim(),
     category: input.category || '',
-    unitCost: [undefined, null, ''].includes(input.unitCost) ? null : Number(input.unitCost),
+    unitCost: numberOrNull(input.unitCost),
+    cartonBarcode: (input.cartonBarcode || '').trim(),
+    unitsPerCarton: numberOrNull(input.unitsPerCarton),
     mfgDate: input.mfgDate || '',
     expiryDate: input.expiryDate || '',
     bestBeforeDate: input.bestBeforeDate || '',
@@ -77,7 +82,7 @@ export async function loadProducts() {
 export async function addProduct(input) {
   const base = { ...clean(input), ocrText: input.ocrText || '' };
   if (isSqlServerActive()) return { ...withStatus(await sqlRequest('POST', 'products', base)), storage: 'sqlserver' };
-  const record = withStatus({ id: newId(), ...base, scanDate: new Date().toISOString(), updatedAt: null });
+  const record = withStatus({ id: newId(), ...base, scanDate: input.scanDate || new Date().toISOString(), updatedAt: null });
   persistLocal([record, ...loadLocal()]);
   return record;
 }
@@ -120,14 +125,13 @@ export async function loadActions() {
   return localActions();
 }
 
-/** Change a product's quantity and record why (see ACTION_EFFECT). */
+/** Change a product's quantity and record why (see ACTION_EFFECT). Returns the id of the action. */
 export async function recordAction(productId, { type, quantity = 0, note = '' }) {
   const problem = validateAction({ type, quantity });
   if (problem) throw new Error(problem);
   const units = ACTION_EFFECT[type] ? Number(quantity) : 0;
   if (isSqlServerActive()) {
-    await sqlRequest('POST', `products/${productId}/actions`, { type, quantity: units, note });
-    return;
+    return (await sqlRequest('POST', `products/${productId}/actions`, { type, quantity: units, note })).id;
   }
   const products = loadLocal();
   const p = products.find((x) => x.id === productId);
@@ -139,7 +143,26 @@ export async function recordAction(productId, { type, quantity = 0, note = '' })
     persistLocal(products);
   }
   const action = { id: newId(), productId, type, quantity: units, note, createdAt: new Date().toISOString() };
-  localStorage.setItem(ACTIONS_KEY, JSON.stringify([action, ...localActions()].slice(0, 1000)));
+  localStorage.setItem(ACTIONS_KEY, JSON.stringify([action, ...localActions()].slice(0, 5000)));
+  return action.id;
+}
+
+/** Take back an action recorded by mistake: the quantity goes back and the action is deleted. */
+export async function undoAction(id) {
+  if (isSqlServerActive()) {
+    await sqlRequest('DELETE', `actions/${id}`);
+    return;
+  }
+  const actions = localActions();
+  const action = actions.find((a) => a.id === id);
+  const products = loadLocal();
+  const p = products.find((x) => x.id === action?.productId);
+  if (!p) throw new Error('This was already undone.');
+  const quantity = quantityOf(p) - ACTION_EFFECT[action.type] * action.quantity;
+  if (quantity < 0) throw new Error('Some of these units have already left the stock, so this cannot be undone.');
+  Object.assign(p, { quantity, updatedAt: new Date().toISOString() });
+  persistLocal(products);
+  localStorage.setItem(ACTIONS_KEY, JSON.stringify(actions.filter((a) => a.id !== id)));
 }
 
 // ---------------------------------------------------------------------------
