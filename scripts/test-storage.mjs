@@ -49,12 +49,19 @@ check('delete removes it and its history', (await loadProducts()).length === 0 &
 check('no copy offered without SQL Server', localProductsToImport().length === 0);
 
 console.log('Sample stock of the online demo');
-const { addDemoStock } = await import('../src/services/sampleData.js');
+const { addDemoStock, addDemoSales, addDemoSpecialCases } = await import('../src/services/sampleData.js');
 check('never added on localhost', (await addDemoStock('localhost')) === 0 && (await loadProducts()).length === 0);
 await addProduct({ name: 'Mine' });
 check('added once on the website, next to own products', (await addDemoStock('demo.example')) === 60 && (await loadProducts()).length === 61);
 await deleteProduct((await loadProducts())[0].id);
 check('deleted samples do not come back', (await addDemoStock('demo.example')) === 0 && (await loadProducts()).length === 60);
+
+const before = (await loadProducts()).reduce((s, p) => s + p.quantity, 0);
+check('sales and special cases never on localhost', (await addDemoSales('localhost')) + (await addDemoSpecialCases('localhost')) === 0);
+check('past sales do not change the stock', (await addDemoSales('demo.example')) > 250 && (await loadProducts()).reduce((s, p) => s + p.quantity, 0) === before);
+await addDemoSpecialCases('demo.example');
+const types = new Set((await loadActions()).map((a) => a.type));
+check('special cases once, with every kind of movement', (await loadProducts()).length === 68 && ['sold', 'removed', 'returned', 'received', 'done'].every((t) => types.has(t)) && (await addDemoSpecialCases('demo.example')) === 0, [...types]);
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll storage tests passed');
 process.exit(failures ? 1 : 0);

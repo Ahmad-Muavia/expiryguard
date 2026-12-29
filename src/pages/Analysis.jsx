@@ -7,7 +7,7 @@ const LEAD_KEY = 'expiryguard.leadDays.v1';
 const MAX_DECISIONS = 6;
 const number = (n) => Math.round(n).toLocaleString('en-US');
 const rate = (n) => (n >= 10 ? number(n) : n.toFixed(1));
-const lasts = (d) => (d === null ? '—' : d < 1 ? 'Under 1 day' : `${number(d)} ${Math.round(d) === 1 ? 'day' : 'days'}`);
+const lasts = (d) => (d === null ? '—' : d === 0 ? 'None left' : d < 1 ? 'Under 1 day' : `${number(d)} ${Math.round(d) === 1 ? 'day' : 'days'}`);
 
 function loadLead() {
   try {

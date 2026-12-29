@@ -35,6 +35,16 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Sample data of every kind
+
+- **What:** 8 more sample products (no date, no cost, no category, no barcode, month-only dates, sold
+  out, no stock yet) and a history of sample sales, removals, returns, deliveries and finished tasks.
+  The website adds them by itself; the `ExpiryGuard` database got them once, by a script.
+- **Why:** requested, to check every page.
+- **Files:** `sampleData.js`, `main.jsx`, `scripts/test-storage.mjs`; `sqlServer.js` (history sorted by time).
+- **Review notes:** to remove all samples and their history from SQL Server:
+  `DELETE FROM ExpiryGuard.dbo.Products WHERE BatchNo LIKE 'DEMO-%';`
+
 ### 2026-12-29 – Cartons, batches per product, category analysis
 
 - **What:** deliveries by carton; same barcode + same expiry adds to the batch, another expiry starts a

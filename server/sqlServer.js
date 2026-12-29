@@ -162,7 +162,7 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
     /** The newest 10,000 stock actions. */
     async actions() {
       const rows = await query(`SELECT TOP 10000 ActionId, ProductId, ActionType, Quantity, Note,
-        CONVERT(char(23), CreatedAt, 126) AS Created FROM dbo.StockActions ORDER BY ActionId DESC`);
+        CONVERT(char(23), CreatedAt, 126) AS Created FROM dbo.StockActions ORDER BY CreatedAt DESC, ActionId DESC`);
       return rows.map((r) => ({
         id: String(r.ActionId), productId: String(r.ProductId), type: r.ActionType, quantity: r.Quantity, note: r.Note,
         createdAt: new Date(r.Created).toISOString(),
