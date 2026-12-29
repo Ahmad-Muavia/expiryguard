@@ -2,7 +2,6 @@
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
 const { analyze, buildTasks, toCsv, findInCatalogue, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
-const { sampleProducts, isSample } = await import('../src/services/sampleData.js');
 const { addProduct, loadProducts, recordAction, loadActions, deleteProduct } = await import('../src/services/storageService.js');
 const { withExpiryInfo, getAlerts } = await import('../src/services/reminderService.js');
 
@@ -46,8 +45,6 @@ const csv = toCsv(withExpiryInfo([p('=1+1', 3), p('Milk, "full"\nدودھ', 3)],
 check('CSV: formulas disarmed, quotes and Urdu kept', csv.includes("'=1+1,") && csv.includes('"Milk, ""full""\nدودھ"') && csv.startsWith('\uFEFFProduct,'), csv);
 check('catalogue: newest product with the barcode', findInCatalogue([p('a', 1, { barcode: '1', scanDate: '2026-01' }), p('b', 1, { barcode: '1', scanDate: '2026-02' })], '1').name === 'b' && findInCatalogue(stock, '') === null);
 
-const sample = sampleProducts(today);
-check('sample: 60 marked batches in every window', sample.length === 60 && sample.every(isSample) && analyze(sample, {}, today).windows.every((w) => w.value > 0));
 
 const rec = await addProduct({ name: 'Milk', quantity: '5', unitCost: '20.5', batchNo: 'B1' });
 await recordAction(rec.id, { type: 'sold', quantity: 2 });

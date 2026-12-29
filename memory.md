@@ -35,6 +35,14 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Sample stock removed
+
+- **What:** the *Load / Remove sample stock* buttons and `sampleData.js` are gone; only scanned or
+  typed products are shown.
+- **Why:** requested: the database should hold only real scans.
+- **Files:** `Dashboard.jsx`, `scripts/test-inventory.mjs`, README.
+- **Tested:** `test:inventory`, `test:storage`, `test:scan`, build, dashboard opened in Edge.
+
 ### 2026-12-29 – Supabase set aside; localhost + SQL Server is the main version
 
 - **What:** the Supabase database, sign-in, photo upload, scan history and the sync to SQL Server were

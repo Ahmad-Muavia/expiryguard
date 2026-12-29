@@ -3,8 +3,6 @@ import { StatusBadge } from './common.jsx';
 import { formatDaysRemaining } from '../utils/dateUtils.js';
 import { quantityOf } from '../utils/stock.js';
 import { analyze, formatMoney, recommend, stockCost, toCsv } from '../services/inventoryAnalytics.js';
-import { isSample, sampleProducts } from '../services/sampleData.js';
-import { addProduct, deleteProduct } from '../services/storageService.js';
 
 const MAX_ROWS = 12;
 const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : word === 'batch' ? 'es' : 's'}`;
@@ -20,43 +18,22 @@ function download(name, text) {
 }
 
 /** Management dashboard: how much stock is about to expire, what it cost, and what to do. */
-export default function Dashboard({ products, navigate, onChanged }) {
+export default function Dashboard({ products, navigate }) {
   const [category, setCategory] = useState(null);
   const [windowKey, setWindowKey] = useState(null);
   const [showAll, setShowAll] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
 
   const a = useMemo(() => analyze(products, { category, windowKey }), [products, category, windowKey]);
-  const samples = useMemo(() => products.filter(isSample), [products]);
   const money = a.measure === 'cost';
   const show = (n) => (money ? formatMoney(n) : plural(n, 'unit'));
-
-  // Sample stock is saved and removed like any other product, a few at a time.
-  const inGroups = async (list, fn) => {
-    setBusy(true);
-    setError('');
-    try {
-      for (let i = 0; i < list.length; i += 6) await Promise.all(list.slice(i, i + 6).map(fn));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      await onChanged();
-      setBusy(false);
-    }
-  };
 
   if (!products.length) {
     return (
       <div className="card empty">
         <h1>Welcome to ExpiryGuard</h1>
-        <p>Scan your first product, or load sample stock to see how the dashboard works.</p>
-        {error && <div className="notice notice-error">{error}</div>}
+        <p>Scan your first product to see what is about to expire.</p>
         <div className="actions center">
           <button className="btn btn-primary" onClick={() => navigate('scan')}>Scan a product</button>
-          <button className="btn btn-secondary" disabled={busy} onClick={() => inGroups(sampleProducts(), (p) => addProduct(p))}>
-            {busy ? 'Loading…' : 'Load sample stock'}
-          </button>
         </div>
       </div>
     );
@@ -87,15 +64,6 @@ export default function Dashboard({ products, navigate, onChanged }) {
         <button className="btn btn-primary" onClick={() => navigate('scan')}>Scan product</button>
       </div>
 
-      {samples.length > 0 && (
-        <div className="notice notice-info notice-row">
-          <span>{plural(samples.length, 'batch')} of sample stock included.</span>
-          <button className="btn btn-secondary btn-sm" disabled={busy} onClick={() => inGroups(samples, (p) => deleteProduct(p.id))}>
-            {busy ? 'Working…' : 'Remove sample stock'}
-          </button>
-        </div>
-      )}
-      {error && <div className="notice notice-error">{error}</div>}
 
       <section className="stats" aria-label="Key numbers">
         {kpis.map((k) => (

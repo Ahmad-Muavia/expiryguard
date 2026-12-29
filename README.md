@@ -103,7 +103,7 @@ JavaScript engine (same results, about 6x slower).
 
 | Area | What it does |
 |---|---|
-| Dashboard | Inventory risk: cost and units expiring within 30 days, expired stock, charts by time to expiry and by category (click to filter), suggested actions, CSV export, sample stock for demonstrations |
+| Dashboard | Inventory risk: cost and units expiring within 30 days, expired stock, charts by time to expiry and by category (click to filter), suggested actions, CSV export |
 | Action Center | Today's tasks, most urgent first; record units sold, removed, returned or received; mark tasks done; recent activity and recorded waste |
 | Product catalogue | A barcode saved once fills in the name, category and unit cost the next time (searched in your saved products first, then online in Open Food Facts) |
 | Scan | Live webcam with automatic date detection (text outlined live, continues by itself), Capture now, camera switcher, photo upload, whole-picture reading with progress, crop/rotate & read again, raw OCR text |
@@ -176,7 +176,7 @@ src/
                 productName (name suggestions), liveDetector (when a live date is confirmed),
                 dateParser (date recognition, no UI), imageProcessing (canvas),
                 storageService (SQL Server or localStorage), sqlServerClient,
-                inventoryAnalytics (dashboard numbers), sampleData, barcodeService,
+                inventoryAnalytics (dashboard numbers), barcodeService,
                 reminderService, notificationService
   utils/        dateUtils (status/format), validators
   ml/           textRegions.js (finds text blocks in a whole photo), lineDetector.js (text lines),
