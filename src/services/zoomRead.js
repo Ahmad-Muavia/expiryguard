@@ -176,6 +176,7 @@ export function voteDates(reads, w, h) {
     const ww = (win.x1 - win.x0) * win.scale;
     for (const c of parsed.candidates) {
       if (!c.bbox || c.selected === null) continue;
+      if (c.yearAssumed) continue; // "05 JAN": the year is outside the window
       const at = c.lineText.indexOf(c.raw);
       const first = at <= 0;
       const last = at < 0 || at + c.raw.length >= c.lineText.length;

@@ -55,6 +55,9 @@ const valueOf = (parsed, id) => {
 export function needsZoom(parsed) {
   const id = parsed.fields.exp || parsed.fields.bb;
   if (!id) return true;
+  // Dates printed one line above their labels (Olper's) are only understood from the whole block;
+  // a small window would pair each date with the wrong label.
+  if (parsed.candidates.some((c) => /print shifted/.test(c.labelSource || ''))) return false;
   const end = parsed.candidates.find((c) => c.id === id);
   if (end.lowConfidence) return true;
   const types = parsed.labelTypes || [];

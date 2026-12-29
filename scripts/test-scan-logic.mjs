@@ -140,6 +140,11 @@ console.log('Zooming in on the date code');
   check('a piece of the expiry date is not the manufacturing date', texts(r) === 'EXP: 31.12.26', texts(r));
 
   check('zoom when no expiry date was read', needsZoom(parseText('MFG 01/2026')));
+  const shifted = parseText('05 JAN 27\nEXP:07 OCT 26\nMFG: 2110 (18:39:15)');
+  shifted.candidates.forEach((c) => (c.lowConfidence = true));
+  check('no zoom when the print is shifted against its labels', !needsZoom(shifted));
+  r = voteDates([win([word('MFG 05 JAN', 60, 10)]), win([word('MFG 05 JAN', 60, 10)])], W, H);
+  check('a date without its year is not guessed from a window', r.lines.length === 0, texts(r));
   check('no zoom when both dates are clear', !needsZoom(parseText('MFG 01/2026 EXP 01/2028')));
   const tess = { mode: 'normal', confidence: 40, lines: [word('EXP-10/2022', 60, 40, 0)], text: 'EXP-10/2022' };
   const c = combineResults([tess], { zoom: voteDates([good, good], W, H) });
