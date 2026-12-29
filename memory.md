@@ -35,6 +35,14 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Sample stock on the online demo
+
+- **What:** the website adds 60 sample batches (`DEMO-`) to the visitor's browser on the first visit.
+  Deleted samples do not come back. Localhost is never filled by the app.
+- **Why:** requested: the demo should show a filled dashboard; the website has no database.
+- **Files:** `sampleData.js`, `main.jsx`, `App.jsx` (footer), `scripts/test-storage.mjs`, README.
+- **Tested:** `test:storage`, build, and the live site in Edge.
+
 ### 2026-12-29 – Sample stock removed
 
 - **What:** the *Load / Remove sample stock* buttons and `sampleData.js` are gone; only scanned or

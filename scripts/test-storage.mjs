@@ -48,5 +48,13 @@ await deleteProduct(p.id);
 check('delete removes it and its history', (await loadProducts()).length === 0 && (await loadActions()).length === 0);
 check('no copy offered without SQL Server', localProductsToImport().length === 0);
 
+console.log('Sample stock of the online demo');
+const { addDemoStock } = await import('../src/services/sampleData.js');
+check('never added on localhost', (await addDemoStock('localhost')) === 0 && (await loadProducts()).length === 0);
+await addProduct({ name: 'Mine' });
+check('added once on the website, next to own products', (await addDemoStock('demo.example')) === 60 && (await loadProducts()).length === 61);
+await deleteProduct((await loadProducts())[0].id);
+check('deleted samples do not come back', (await addDemoStock('demo.example')) === 0 && (await loadProducts()).length === 60);
+
 console.log(failures ? `\n${failures} FAILED` : '\nAll storage tests passed');
 process.exit(failures ? 1 : 0);

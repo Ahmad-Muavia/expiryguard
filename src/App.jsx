@@ -6,6 +6,7 @@ import Alerts from './pages/Alerts.jsx';
 import Actions from './pages/Actions.jsx';
 import { loadProducts, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
 import { isSqlServerActive } from './services/sqlServerClient.js';
+import { isOnlineDemo } from './services/sampleData.js';
 import { getAlerts } from './services/reminderService.js';
 import { runReminderCheck } from './services/notificationService.js';
 
@@ -139,7 +140,7 @@ export default function App() {
       </main>
       <footer className="footer">
         ExpiryGuard prototype ·{' '}
-        {sqlServer ? 'data is saved in SQL Server on this computer' : 'data is stored only in this browser (localStorage)'}
+        {sqlServer ? 'data is saved in SQL Server on this computer' : `${isOnlineDemo() ? 'online demo with sample stock, ' : ''}data is stored only in this browser (localStorage)`}
       </footer>
     </div>
   );
