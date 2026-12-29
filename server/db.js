@@ -1,6 +1,13 @@
-// SQL Server access. Uses the Windows login of whoever starts the server, through the ODBC driver, so
-// no password is stored and SQL Server does not need TCP/IP enabled. All values go in as parameters.
+// SQL Server access. Local path: uses the Windows login of whoever starts the server, through the
+// ODBC driver, so no password is stored and SQL Server does not need TCP/IP enabled. Cloud path
+// (createDb called with `user` + `password`) delegates to db-cloud.js, which uses the cross-platform
+// `mssql` package so the same code runs on a Linux host (e.g. Render) against Azure SQL Database.
+// All values go in as parameters either way.
 import { readdir, readFile } from 'node:fs/promises';
+import { AppError } from './db-errors.js';
+import { createCloudDb } from './db-cloud.js';
+
+export { AppError };
 
 const MIGRATIONS = new URL('../database/migrations/', import.meta.url);
 const MAX_CONNECTIONS = 4;
@@ -25,18 +32,12 @@ async function withThread(work) {
   }
 }
 
-/** An error whose message can be shown to the user, with an HTTP status. */
-export class AppError extends Error {
-  constructor(status, message, fields) {
-    super(message);
-    this.status = status;
-    this.fields = fields; // { field: message } for a form
-  }
-}
-
 const cleanMessage = (err) => String(err.message).replace(/\[[^\]]*\]/g, '').trim();
 
-export function createDb({ host, database, driver = 'ODBC Driver 18 for SQL Server' }) {
+export function createDb(options) {
+  // Cloud SQL Server (username + password, e.g. Azure SQL): delegate to the cross-platform driver.
+  if (options.user) return createCloudDb(options);
+  const { host, database, driver = 'ODBC Driver 18 for SQL Server' } = options;
   if (!/^[\w.\\,:()-]+$/.test(host)) throw new Error(`SQLSERVER_HOST is not a valid server name: ${host}`);
   if (!/^[\w-]{1,100}$/.test(database)) throw new Error('A database name may only contain letters, digits, _ and -');
   if (!/^[\w .-]+$/.test(driver)) throw new Error('SQLSERVER_DRIVER is not a valid driver name');

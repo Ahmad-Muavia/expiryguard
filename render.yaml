@@ -1,0 +1,27 @@
+# Render blueprint. After signing in to Render with your GitHub account, "New +" → "Blueprint" and
+# pick this repository. Render reads this file and offers the service below. Set the four secret
+# values (SQLSERVER_HOST, SQLSERVER_DATABASE, SQLSERVER_USER, SQLSERVER_PASSWORD) in the dialog;
+# everything else is already filled in here. See docs/DEPLOY.md for the full step-by-step.
+services:
+  - type: web
+    name: expiryguard
+    env: node
+    plan: free
+    region: oregon
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    autoDeploy: true
+    healthCheckPath: /
+    envVars:
+      - key: NODE_VERSION
+        value: 20
+      - key: SQLSERVER_HOST
+        sync: false        # yourserver.database.windows.net
+      - key: SQLSERVER_DATABASE
+        sync: false        # ExpiryGuard
+      - key: SQLSERVER_USER
+        sync: false        # egadmin
+      - key: SQLSERVER_PASSWORD
+        sync: false        # the password you set when creating the Azure SQL server
+      - key: SQLSERVER_PORT
+        value: "1433"

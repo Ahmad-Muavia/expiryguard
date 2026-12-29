@@ -10,9 +10,12 @@ const envFile = join(root, '.env.local');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const { env } = process;
 if (!env.SQLSERVER_HOST) {
-  console.error('Set SQLSERVER_HOST in .env.local first (see .env.example).');
+  console.error('Set SQLSERVER_HOST (and, for cloud hosts, SQLSERVER_USER + SQLSERVER_PASSWORD) first.');
+  console.error('Local: copy .env.example to .env.local. Cloud: set them on the host (e.g. Render).');
   process.exit(1);
 }
+// On a cloud host the server must listen on every interface so the platform's router can reach it.
+const cloud = !!env.SQLSERVER_USER;
 const dist = join(root, 'dist');
 if (!existsSync(join(dist, 'index.html'))) {
   console.error('The website is not built yet. Run: npm run build');
@@ -48,7 +51,9 @@ function serveFile(req, res) {
 }
 
 const port = Number(env.PORT) || 8080;
-createServer((req, res) => platform.handler(req, res, () => serveFile(req, res))).listen(port, platform.lan ? '0.0.0.0' : '127.0.0.1', () => {
-  console.log(`ExpiryGuard runs on http://localhost:${port}${platform.lan ? ' and is open to other devices in this network' : ''}`);
+const bindAll = cloud || platform.lan;
+createServer((req, res) => platform.handler(req, res, () => serveFile(req, res))).listen(port, bindAll ? '0.0.0.0' : '127.0.0.1', () => {
+  if (cloud) console.log(`ExpiryGuard runs on port ${port} and talks to the cloud database`);
+  else console.log(`ExpiryGuard runs on http://localhost:${port}${platform.lan ? ' and is open to other devices in this network' : ''}`);
   platform.start();
 });
