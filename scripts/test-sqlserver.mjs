@@ -79,6 +79,26 @@ try {
   check('bad quantity refused', (await call('POST', P, { name: 'x', quantity: 1.5 })).status === 400);
   check('impossible date refused', (await call('POST', P, { name: 'x', expiryDate: '2027-02-31' })).status === 400);
   check('missing name refused', (await call('POST', P, {})).status === 400);
+  // inventory fields and stock actions
+  r = await call('POST', P, { name: 'Milk', quantity: 10, unitCost: 220.5, batchNo: 'B1', barcode: '8961002803001', category: 'Dairy', expiryDate: day(3) });
+  const m = r.data;
+  check('batch, barcode, category and cost kept', m.unitCost === 220.5 && m.batchNo === 'B1' && m.barcode === '8961002803001' && m.category === 'Dairy', r);
+  [row] = await raw(database, `SELECT CAST(StockCost AS FLOAT) c FROM dbo.Products WHERE ProductId = ${m.id}`);
+  check('StockCost is quantity x cost', row.c === 2205, row);
+  const act = (body, id = m.id) => call('POST', `${P}/${id}/actions`, body);
+  const quantity = async () => (await call('GET', P)).data.find((x) => x.id === m.id).quantity;
+  await act({ type: 'sold', quantity: 4, note: 'till 1' });
+  await act({ type: 'done', note: 'Plan' });
+  check('a sale lowers the quantity, a finished task does not', (await quantity()) === 6);
+  check('cannot sell more than there is', (await act({ type: 'sold', quantity: 7 })).status === 400 && (await quantity()) === 6);
+  const race = await Promise.all(Array.from({ length: 8 }, () => act({ type: 'sold', quantity: 1 })));
+  check('eight sales at once of six units: six succeed', race.filter((x) => x.status === 200).length === 6 && (await quantity()) === 0, race.map((x) => x.status));
+  const acts = (await call('GET', '/api/sqlserver/actions')).data;
+  check('history lists only recorded actions, newest first', acts.length === 8 && acts.at(-1).note === 'till 1' && acts.at(-1).quantity === 4 && Date.now() - new Date(acts[0].createdAt) < 5000, acts.length);
+  check('unknown action, bad quantity and missing product refused', (await act({ type: 'x', quantity: 1 })).status === 400 && (await act({ type: 'sold', quantity: 0 })).status === 400 && (await act({ type: 'sold', quantity: 1 }, 99999)).status === 404);
+  check('negative cost refused', (await call('POST', P, { name: 'x', unitCost: -1 })).status === 400);
+  check('deleting a product deletes its history', (await call('DELETE', `${P}/${m.id}`)).status === 200 && (await call('GET', '/api/sqlserver/actions')).data.length === 0);
+
   check('other websites refused', (await call('GET', P, null, { Origin: 'https://evil.example' })).status === 403);
   check('other host names refused', (await call('GET', P, null, { Host: 'evil.example' })).status === 403);
   check('form posts refused', (await call('POST', P, { name: 'x' }, { 'Content-Type': 'text/plain' })).status === 415);

@@ -3,6 +3,7 @@ import Home from './pages/Home.jsx';
 import Scan from './pages/Scan.jsx';
 import Products from './pages/Products.jsx';
 import Alerts from './pages/Alerts.jsx';
+import Actions from './pages/Actions.jsx';
 import AuthPanel from './components/AuthPanel.jsx';
 import { loadProducts, setCloudUser, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
 import { isCloudConfigured as cloudKeysSet } from './services/supabaseClient.js';
@@ -15,6 +16,7 @@ const PAGES = [
   { key: 'home', label: 'Dashboard' },
   { key: 'scan', label: 'Scan Product' },
   { key: 'products', label: 'My Products' },
+  { key: 'actions', label: 'Action Center' },
   { key: 'alerts', label: 'Expiry Alerts' },
 ];
 
@@ -30,6 +32,7 @@ export default function App() {
   const isCloudConfigured = cloudKeysSet && !sqlServer;
   const [route, setRoute] = useState(readHash);
   const [products, setProducts] = useState([]);
+  const [loading, setLoading] = useState(true); // until the first answer, "no products" is not known
   const [loadError, setLoadError] = useState('');
   // undefined = still checking the sign-in; null = not signed in
   const [user, setUser] = useState(isCloudConfigured ? undefined : null);
@@ -44,6 +47,8 @@ export default function App() {
       setLoadError('');
     } catch (err) {
       setLoadError(err.message);
+    } finally {
+      setLoading(false);
     }
   }, []);
 
@@ -108,11 +113,14 @@ export default function App() {
     case 'products':
       page = <Products products={products} onChanged={refresh} navigate={navigate} focusId={route.param} />;
       break;
+    case 'actions':
+      page = <Actions products={products} onChanged={refresh} navigate={navigate} />;
+      break;
     case 'alerts':
       page = <Alerts products={products} />;
       break;
     default:
-      page = <Home products={products} navigate={navigate} />;
+      page = <Home products={products} onChanged={refresh} navigate={navigate} />;
   }
 
   return (
@@ -166,7 +174,7 @@ export default function App() {
               </div>
             )}
             {importMsg && <div className="notice notice-ok">{importMsg}</div>}
-            {page}
+            {loading ? <p className="muted">Loading…</p> : loadError && !products.length ? null : page}
           </>
         )}
       </main>

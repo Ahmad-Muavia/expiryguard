@@ -1,13 +1,15 @@
 import { useState } from 'react';
 import DateField from './DateField.jsx';
 import { validateProduct } from '../utils/validators.js';
+import { CATEGORIES } from '../utils/stock.js';
 
 /**
  * Controlled product form used both for confirming a scan and for editing.
- * values: { name, quantity, mfgDate, expiryDate, bestBeforeDate }
+ * values: { name, quantity, barcode, batchNo, category, unitCost, mfgDate, expiryDate, bestBeforeDate }
+ * top: optional content shown first; it gets the current errors
  * nameSuggestions: [{ text, reason }] shown as one-click choices under the name field
  */
-export default function ProductForm({ values, onChange, onSubmit, submitLabel, onCancel, blockingError, hints = {}, busy, nameSuggestions = [] }) {
+export default function ProductForm({ values, onChange, onSubmit, submitLabel, onCancel, blockingError, hints = {}, busy, nameSuggestions = [], top }) {
   const [errors, setErrors] = useState({});
   const [submitted, setSubmitted] = useState(false);
 
@@ -30,6 +32,7 @@ export default function ProductForm({ values, onChange, onSubmit, submitLabel, o
 
   return (
     <form className="product-form" onSubmit={handleSubmit} noValidate>
+      {top?.(errors)}
       <div className={`field ${errors.name ? 'field-error' : ''}`}>
         <label htmlFor="pf-name">Product name</label>
         <input
@@ -59,13 +62,29 @@ export default function ProductForm({ values, onChange, onSubmit, submitLabel, o
         {errors.name && <div className="error-text">{errors.name}</div>}
       </div>
 
-      {values.quantity !== undefined && (
+      <div className="field-grid">
         <div className={`field ${errors.quantity ? 'field-error' : ''}`}>
           <label htmlFor="pf-qty">Quantity</label>
-          <input id="pf-qty" type="number" min="1" step="1" value={values.quantity} onChange={(e) => set('quantity')(e.target.value)} />
+          <input id="pf-qty" type="number" min="0" step="1" value={values.quantity} onChange={(e) => set('quantity')(e.target.value)} />
           {errors.quantity && <div className="error-text">{errors.quantity}</div>}
         </div>
-      )}
+        <div className={`field ${errors.unitCost ? 'field-error' : ''}`}>
+          <label htmlFor="pf-cost">Unit cost, Rs. <span className="muted">(optional)</span></label>
+          <input id="pf-cost" type="number" min="0" step="any" value={values.unitCost} onChange={(e) => set('unitCost')(e.target.value)} />
+          {errors.unitCost && <div className="error-text">{errors.unitCost}</div>}
+        </div>
+        <div className="field">
+          <label htmlFor="pf-cat">Category <span className="muted">(optional)</span></label>
+          <select id="pf-cat" value={values.category} onChange={(e) => set('category')(e.target.value)}>
+            <option value="">Not set</option>
+            {[...new Set([...CATEGORIES, values.category])].filter(Boolean).map((c) => <option key={c}>{c}</option>)}
+          </select>
+        </div>
+        <div className="field">
+          <label htmlFor="pf-batch">Batch number <span className="muted">(optional)</span></label>
+          <input id="pf-batch" type="text" maxLength={40} value={values.batchNo} onChange={(e) => set('batchNo')(e.target.value)} />
+        </div>
+      </div>
 
       <DateField id="pf-mfg" label="Manufacturing date" optional value={values.mfgDate} onChange={set('mfgDate')} error={errors.mfgDate} hint={hints.mfgDate} />
       <DateField id="pf-exp" label="Expiry date" value={values.expiryDate} onChange={set('expiryDate')} error={errors.expiryDate} hint={hints.expiryDate} />

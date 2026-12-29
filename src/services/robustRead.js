@@ -55,13 +55,16 @@ const hasExpiry = (r) => {
  * Read a photo, retrying at an angle when needed.
  * @param read      async ({gray, w, h}) => model result { text, confidence, lines }
  * @param frame     { gray, w, h }
+ * @param maxMs     start no further retry after this time (a photo without any date tries every angle)
  * @param onAngle   called with the angle before each retry (for progress messages)
  */
-export async function readRobust(read, frame, { angles = PHOTO_RETRY_ANGLES, onAngle } = {}) {
+export async function readRobust(read, frame, { angles = PHOTO_RETRY_ANGLES, onAngle, maxMs = Infinity } = {}) {
+  const started = Date.now();
   let best = await readAtAngle(read, frame, 0);
   if (hasExpiry(best)) return best;
   let bestScore = score(best);
   for (const a of angles) {
+    if (Date.now() - started > maxMs) break;
     onAngle?.(a);
     const r = await readAtAngle(read, frame, a);
     const s = score(r);

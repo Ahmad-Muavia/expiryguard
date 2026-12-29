@@ -2,6 +2,7 @@
 // ODBC driver, so no password is stored and SQL Server does not need TCP/IP enabled.
 import { readFile } from 'node:fs/promises';
 import { validateProduct } from '../src/utils/validators.js';
+import { ACTION_EFFECT, validateAction } from '../src/utils/stock.js';
 
 const pad = (n) => String(n).padStart(2, '0');
 
@@ -26,7 +27,8 @@ function toLocalTime(iso) {
 const SELECT = `SELECT ProductId, ProductName, Quantity,
   CONVERT(char(10), MfgDate, 23) AS Mfg, CONVERT(char(10), ExpiryDate, 23) AS Expiry,
   CONVERT(char(10), BestBeforeDate, 23) AS BestBefore, MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly,
-  CONVERT(char(19), ScannedAt, 126) AS Scanned, CONVERT(char(19), UpdatedAt, 126) AS Updated, OcrText
+  CONVERT(char(19), ScannedAt, 126) AS Scanned, CONVERT(char(19), UpdatedAt, 126) AS Updated, OcrText,
+  Barcode, BatchNo, Category, CAST(UnitCost AS FLOAT) AS UnitCost
   FROM dbo.Products`;
 
 function fromRow(r) {
@@ -37,6 +39,10 @@ function fromRow(r) {
     mfgDate: fromSqlDate(r.Mfg, r.MfgMonthOnly),
     expiryDate: fromSqlDate(r.Expiry, r.ExpiryMonthOnly),
     bestBeforeDate: fromSqlDate(r.BestBefore, r.BestBeforeMonthOnly),
+    barcode: r.Barcode || '',
+    batchNo: r.BatchNo || '',
+    category: r.Category || '',
+    unitCost: r.UnitCost,
     ocrText: r.OcrText || '',
     scanDate: new Date(r.Scanned).toISOString(),
     updatedAt: r.Updated ? new Date(r.Updated).toISOString() : null,
@@ -59,8 +65,12 @@ function values(p) {
   const mfg = toSqlDate(product.mfgDate, false);
   const exp = toSqlDate(product.expiryDate, true);
   const bb = toSqlDate(product.bestBeforeDate, true);
-  return [product.name.trim(), product.quantity, mfg.date, exp.date, bb.date, mfg.monthOnly, exp.monthOnly, bb.monthOnly];
+  return [product.name.trim(), product.quantity, mfg.date, exp.date, bb.date, mfg.monthOnly, exp.monthOnly, bb.monthOnly,
+    text(product.barcode), text(product.batchNo), text(product.category),
+    [undefined, null, ''].includes(product.unitCost) ? null : Number(product.unitCost)];
 }
+
+const text = (v) => String(v ?? '').trim() || null;
 
 function productId(id) {
   if (!/^\d{1,9}$/.test(id)) throw new StoreError(404, 'Product not found.');
@@ -124,9 +134,9 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       const localId = p?.localId ? String(p.localId).slice(0, 64) : null;
       const rows = await query(
         `INSERT INTO dbo.Products (ProductName, Quantity, MfgDate, ExpiryDate, BestBeforeDate,
-           MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, OcrText, ScannedAt, LocalId)
+           MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, Barcode, BatchNo, Category, UnitCost, OcrText, ScannedAt, LocalId)
          OUTPUT inserted.ProductId
-         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+         SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
          WHERE NOT EXISTS (SELECT 1 FROM dbo.Products WHERE LocalId = ?)`,
         [...values(p), String(p.ocrText || ''), toLocalTime(p.scanDate), localId, localId]
       );
@@ -136,13 +146,45 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
       const key = productId(id);
       await query(
         `UPDATE dbo.Products SET ProductName = ?, Quantity = ?, MfgDate = ?, ExpiryDate = ?, BestBeforeDate = ?,
-           MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?, UpdatedAt = ? WHERE ProductId = ?`,
+           MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?,
+           Barcode = ?, BatchNo = ?, Category = ?, UnitCost = ?, UpdatedAt = ? WHERE ProductId = ?`,
         [...values(p), toLocalTime(), key]
       );
       return get(key);
     },
     async remove(id) {
       await query('DELETE FROM dbo.Products WHERE ProductId = ?', [productId(id)]);
+    },
+    /** The newest 1,000 stock actions. */
+    async actions() {
+      const rows = await query(`SELECT TOP 1000 ActionId, ProductId, ActionType, Quantity, Note,
+        CONVERT(char(23), CreatedAt, 126) AS Created FROM dbo.StockActions ORDER BY ActionId DESC`);
+      return rows.map((r) => ({
+        id: String(r.ActionId), productId: String(r.ProductId), type: r.ActionType, quantity: r.Quantity, note: r.Note,
+        createdAt: new Date(r.Created).toISOString(),
+      }));
+    },
+    /** Change the quantity and record why, together. Never goes below zero. */
+    async recordAction(id, a) {
+      const key = productId(id);
+      const problem = validateAction(a || {});
+      if (problem) throw new StoreError(400, problem);
+      const effect = ACTION_EFFECT[a.type];
+      const quantity = effect ? Number(a.quantity) : 0;
+      await get(key);
+      const rows = await query(
+        `SET NOCOUNT ON; SET XACT_ABORT ON;
+         DECLARE @id INT = ?, @change INT = ?, @ok INT;
+         BEGIN TRAN;
+         UPDATE dbo.Products SET Quantity = Quantity + @change, UpdatedAt = CASE WHEN @change = 0 THEN UpdatedAt ELSE SYSDATETIME() END
+           WHERE ProductId = @id AND Quantity + @change >= 0;
+         SET @ok = @@ROWCOUNT;
+         IF @ok = 1 INSERT INTO dbo.StockActions (ProductId, ActionType, Quantity, Note) VALUES (@id, ?, ?, ?);
+         COMMIT;
+         SELECT @ok AS Ok;`,
+        [key, effect * quantity, a.type, quantity, String(a.note || '').slice(0, 200)]
+      );
+      if (!rows[0]?.Ok) throw new StoreError(400, 'There are not that many units in stock.');
     },
     /** Supabase product id -> { id, changed (local time) }; id is null when it was deleted here. */
     async cloudProducts() {
@@ -152,17 +194,18 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
     },
     /**
      * Save one Supabase product; `known` is its entry from cloudProducts(). The newer edit wins.
-     * Supabase has no quantity, so the one here is kept. Returns 'added', 'updated' or null.
+     * Returns 'added', 'updated' or null.
      */
     async saveFromCloud(p, known) {
-      const [name, quantity, ...dates] = values(p);
+      const [name, quantity, ...rest] = values(p);
       if (known) {
         const changed = toLocalTime(p.updatedAt || p.scanDate);
         if (!known.id || changed <= known.changed) return null;
         await query(
-          `UPDATE dbo.Products SET ProductName = ?, MfgDate = ?, ExpiryDate = ?, BestBeforeDate = ?,
-             MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?, UpdatedAt = ? WHERE ProductId = ?`,
-          [name, ...dates, changed, known.id]
+          `UPDATE dbo.Products SET ProductName = ?, Quantity = COALESCE(?, Quantity), MfgDate = ?, ExpiryDate = ?, BestBeforeDate = ?,
+             MfgMonthOnly = ?, ExpiryMonthOnly = ?, BestBeforeMonthOnly = ?,
+             Barcode = ?, BatchNo = ?, Category = ?, UnitCost = ?, UpdatedAt = ? WHERE ProductId = ?`,
+          [name, p.quantity ?? null, ...rest, changed, known.id]
         );
         return 'updated';
       }
@@ -183,14 +226,15 @@ export function createSqlServerStore({ host, database = 'ExpiryGuard', driver = 
          IF NOT EXISTS (SELECT 1 FROM dbo.CloudSync WITH (UPDLOCK, HOLDLOCK) WHERE CloudId = @cloudId)
          BEGIN
            INSERT INTO dbo.Products (ProductName, Quantity, MfgDate, ExpiryDate, BestBeforeDate,
-             MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, OcrText, ScannedAt, UpdatedAt)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+             MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly, Barcode, BatchNo, Category, UnitCost,
+             OcrText, ScannedAt, UpdatedAt)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
            INSERT INTO dbo.CloudSync (CloudId, ProductId) VALUES (@cloudId, SCOPE_IDENTITY());
            SET @added = 1;
          END;
          COMMIT;
          SELECT @added AS Added;`,
-        [p.cloudId, name, quantity, ...dates, String(p.ocrText || ''), toLocalTime(p.scanDate), p.updatedAt ? toLocalTime(p.updatedAt) : null]
+        [p.cloudId, name, quantity, ...rest, String(p.ocrText || ''), toLocalTime(p.scanDate), p.updatedAt ? toLocalTime(p.updatedAt) : null]
       );
       return rows[0]?.Added ? 'added' : null;
     },

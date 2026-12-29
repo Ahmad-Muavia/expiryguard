@@ -34,12 +34,15 @@ async function tesseractPass(image, enhance, onProgress) {
   return { ...r, mode: 'normal' };
 }
 
+const MAX_RETRY_MS = 8000;
+
 async function modelPass(image, onProgress) {
   const frame = await toGray(image);
   let retry = '';
   const read = (f) =>
     readWithModel(f, (p) => onProgress?.({ ...p, status: retry ? `${retry} ${p.status}` : p.status }));
   const r = await readRobust(read, frame, {
+    maxMs: MAX_RETRY_MS,
     onAngle: (a) => {
       retry = `No date found straight on; trying the text turned ${Math.abs(a)}°…`;
     },
@@ -84,7 +87,8 @@ async function analyzeOnce(image, { printType = 'auto', enhance = true, knownNam
 
 export async function analyzeImage(image, opts = {}, onProgress) {
   const result = await analyzeOnce(image, opts, onProgress);
-  if (result.parsed.fields.exp || result.parsed.fields.bb) return result;
+  // The model has already tried every angle itself (readRobust); only Tesseract alone needs this.
+  if (opts.printType !== 'normal' || result.parsed.fields.exp || result.parsed.fields.bb) return result;
 
   let best = result;
   for (const angle of [90, -90, 180]) {

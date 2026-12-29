@@ -3,10 +3,11 @@
 // storage (localStorage).
 //
 // All functions are async. Products always have the same shape in the app:
-//   { id, name, quantity (not in the cloud), mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
+//   { id, name, quantity, barcode, batchNo, category, unitCost (number or null), mfgDate, expiryDate, bestBeforeDate, ocrText, scanDate, updatedAt,
 //     expiryStatus, photoPath }   dates: 'YYYY-MM-DD', 'YYYY-MM' or ''
 import { getExpiryInfo } from '../utils/dateUtils.js';
 import { supabase, isCloudConfigured, PHOTO_BUCKET } from './supabaseClient.js';
+import { ACTION_EFFECT, quantityOf, validateAction } from '../utils/stock.js';
 import { isSqlServerActive, sqlRequest } from './sqlServerClient.js';
 
 const KEY = 'expiryguard.products.v1';
@@ -32,9 +33,6 @@ export function setCloudUser(user) {
 }
 
 const useCloud = () => !isSqlServerActive() && isCloudConfigured && !!cloudUserId;
-
-/** The cloud table has no quantity column, so the field is hidden there. */
-export const supportsQuantity = () => !useCloud();
 
 const withStatus = (p) => ({ ...p, expiryStatus: computeStatus(p) });
 
@@ -70,7 +68,11 @@ function newId() {
 function clean(input) {
   return {
     name: (input.name || '').trim(),
-    quantity: Number(input.quantity ?? 1),
+    quantity: quantityOf(input),
+    barcode: (input.barcode || '').trim(),
+    batchNo: (input.batchNo || '').trim(),
+    category: input.category || '',
+    unitCost: [undefined, null, ''].includes(input.unitCost) ? null : Number(input.unitCost),
     mfgDate: input.mfgDate || '',
     expiryDate: input.expiryDate || '',
     bestBeforeDate: input.bestBeforeDate || '',
@@ -86,6 +88,11 @@ function fromRow(r) {
   return {
     id: r.id,
     name: r.name,
+    quantity: r.quantity ?? 1,
+    barcode: r.barcode || '',
+    batchNo: r.batch_no || '',
+    category: r.category || '',
+    unitCost: r.unit_cost ?? null,
     mfgDate: r.mfg_date || '',
     expiryDate: r.expiry_date || '',
     bestBeforeDate: r.best_before_date || '',
@@ -100,6 +107,11 @@ function fromRow(r) {
 function toRow(p) {
   return {
     name: p.name,
+    quantity: quantityOf(p),
+    barcode: orNull(p.barcode),
+    batch_no: orNull(p.batchNo),
+    category: orNull(p.category),
+    unit_cost: p.unitCost ?? null,
     mfg_date: orNull(p.mfgDate),
     expiry_date: orNull(p.expiryDate),
     best_before_date: orNull(p.bestBeforeDate),
@@ -110,8 +122,8 @@ function toRow(p) {
 function cloudError(error, what) {
   const m = error?.message || String(error);
   if (/failed to fetch|network/i.test(m)) return new Error(`Could not ${what}: the database cannot be reached. Check your internet connection.`);
-  if (/relation .* does not exist|schema cache/i.test(m)) {
-    return new Error(`Could not ${what}: the database tables are missing. Run supabase/schema.sql in the Supabase SQL editor.`);
+  if (/(relation|column) .* does not exist|schema cache/i.test(m)) {
+    return new Error(`Could not ${what}: the database tables are missing or out of date. Run supabase/schema.sql in the Supabase SQL editor.`);
   }
   return new Error(`Could not ${what}: ${m}`);
 }
@@ -219,8 +231,7 @@ export async function updateProduct(id, changes) {
     const products = loadLocal();
     const idx = products.findIndex((p) => p.id === id);
     if (idx === -1) throw new Error('Product not found.');
-    const updated = { ...products[idx], ...changes, name: (changes.name ?? products[idx].name).trim(), updatedAt: new Date().toISOString() };
-    updated.quantity = Number(updated.quantity ?? 1);
+    const updated = { ...products[idx], ...clean({ ...products[idx], ...changes }), updatedAt: new Date().toISOString() };
     updated.expiryStatus = computeStatus(updated);
     products[idx] = updated;
     persistLocal(products);
@@ -243,12 +254,62 @@ export async function deleteProduct(id) {
   }
   if (!useCloud()) {
     persistLocal(loadLocal().filter((p) => p.id !== id));
+    localStorage.setItem(ACTIONS_KEY, JSON.stringify(localActions().filter((a) => a.productId !== id)));
     return;
   }
   const { data, error } = await supabase.from('products').delete().eq('id', id).select('photo_path');
   if (error) throw cloudError(error, 'delete the product');
   const paths = (data || []).map((r) => r.photo_path).filter(Boolean);
   if (paths.length) await supabase.storage.from(PHOTO_BUCKET).remove(paths); // best effort
+}
+
+// ---------------------------------------------------------------------------
+// Stock actions: sold, removed, returned, received, and finished tasks
+// ---------------------------------------------------------------------------
+const ACTIONS_KEY = 'expiryguard.actions.v1';
+
+function localActions() {
+  try {
+    return JSON.parse(localStorage.getItem(ACTIONS_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+/** Newest first: { id, productId, type, quantity, note, createdAt } */
+export async function loadActions() {
+  if (isSqlServerActive()) return sqlRequest('GET', 'actions');
+  if (!useCloud()) return localActions();
+  const { data, error } = await supabase.from('stock_actions').select('*').order('created_at', { ascending: false }).limit(1000);
+  if (error) throw cloudError(error, 'load the stock actions');
+  return data.map((r) => ({ id: r.id, productId: r.product_id, type: r.action_type, quantity: r.quantity, note: r.note, createdAt: r.created_at }));
+}
+
+/** Change a product's quantity and record why (see ACTION_EFFECT). */
+export async function recordAction(productId, { type, quantity = 0, note = '' }) {
+  const problem = validateAction({ type, quantity });
+  if (problem) throw new Error(problem);
+  const units = ACTION_EFFECT[type] ? Number(quantity) : 0;
+  if (isSqlServerActive()) {
+    await sqlRequest('POST', `products/${productId}/actions`, { type, quantity: units, note });
+    return;
+  }
+  if (useCloud()) {
+    const { error } = await supabase.rpc('record_stock_action', { p_product: productId, p_type: type, p_quantity: units, p_note: note });
+    if (error) throw cloudError(error, 'record the stock change');
+    return;
+  }
+  const products = loadLocal();
+  const p = products.find((x) => x.id === productId);
+  if (!p) throw new Error('Product not found.');
+  const left = quantityOf(p) + ACTION_EFFECT[type] * units;
+  if (left < 0) throw new Error('There are not that many units in stock.');
+  if (units) {
+    Object.assign(p, { quantity: left, updatedAt: new Date().toISOString() });
+    persistLocal(products);
+  }
+  const action = { id: newId(), productId, type, quantity: units, note, createdAt: new Date().toISOString() };
+  localStorage.setItem(ACTIONS_KEY, JSON.stringify([action, ...localActions()].slice(0, 1000)));
 }
 
 // ---------------------------------------------------------------------------

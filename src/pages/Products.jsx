@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import ProductTable from '../components/ProductTable.jsx';
 import ProductForm from '../components/ProductForm.jsx';
+import StockModal from '../components/StockModal.jsx';
 import ProductDetails from '../components/ProductDetails.jsx';
 import { Modal, ConfirmDialog } from '../components/common.jsx';
 import { withExpiryInfo } from '../services/reminderService.js';
-import { updateProduct, deleteProduct, supportsQuantity } from '../services/storageService.js';
+import { updateProduct, deleteProduct } from '../services/storageService.js';
 import { STATUS_LABELS } from '../utils/dateUtils.js';
 
-const ORDER = { expired: 0, today: 1, soon: 2, safe: 3, unknown: 4 };
+const ORDER = { expired: 0, today: 1, urgent: 2, soon: 3, safe: 4, unknown: 5 };
 
 export default function Products({ products, onChanged, navigate, focusId }) {
   const [query, setQuery] = useState('');
@@ -15,6 +16,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
   const [viewing, setViewing] = useState(null);
   const [editing, setEditing] = useState(null); // { id, values }
   const [deleting, setDeleting] = useState(null);
+  const [moving, setMoving] = useState(null); // product whose stock is changed
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
@@ -39,7 +41,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
     const q = query.trim().toLowerCase();
     return enriched
       .filter((p) => filter === 'all' || p.info.status === filter)
-      .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.ocrText || '').toLowerCase().includes(q))
+      .filter((p) => !q || p.name.toLowerCase().includes(q) || [p.ocrText, p.batchNo, p.barcode, p.category].some((x) => (x || '').toLowerCase().includes(q)))
       .sort((a, b) => ORDER[a.info.status] - ORDER[b.info.status] || (a.info.daysRemaining ?? 0) - (b.info.daysRemaining ?? 0));
   }, [enriched, query, filter]);
 
@@ -50,7 +52,7 @@ export default function Products({ products, onChanged, navigate, focusId }) {
 
   const startEdit = (p) => {
     setViewing(null);
-    setEditing({ id: p.id, values: { name: p.name, ...(supportsQuantity() && { quantity: p.quantity ?? 1 }), mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
+    setEditing({ id: p.id, values: { name: p.name, quantity: p.quantity ?? 1, barcode: p.barcode || '', batchNo: p.batchNo || '', category: p.category || '', unitCost: p.unitCost ?? '', mfgDate: p.mfgDate, expiryDate: p.expiryDate, bestBeforeDate: p.bestBeforeDate } });
   };
 
   const saveEdit = async (values) => {
@@ -106,7 +108,11 @@ export default function Products({ products, onChanged, navigate, focusId }) {
       ) : visible.length === 0 ? (
         <div className="card empty"><p>No products match your search or filter.</p></div>
       ) : (
-        <ProductTable products={visible} onView={setViewing} onEdit={startEdit} onDelete={setDeleting} />
+        <ProductTable products={visible} onView={setViewing} onEdit={startEdit} onDelete={setDeleting} onStock={setMoving} />
+      )}
+
+      {moving && (
+        <StockModal product={moving} onClose={() => setMoving(null)} onSaved={async (msg) => { setMoving(null); setMessage(msg); await onChanged(); }} />
       )}
 
       {viewing && (

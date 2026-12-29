@@ -88,6 +88,12 @@ try {
   all = await store.list();
   check('newer online edit is copied and keeps the quantity', r.updated === 1 && find('Edited online')?.quantity === 7, r);
 
+  cloud[0] = { ...cloud[0], quantity: 3, unit_cost: 99.5, batch_no: 'B9', category: 'Dairy', updated_at: new Date(Date.now() + 120000).toISOString() };
+  await sync();
+  all = await store.list();
+  const inv = find('Edited online');
+  check('online quantity, cost, batch and category are copied', inv.quantity === 3 && inv.unitCost === 99.5 && inv.batchNo === 'B9' && inv.category === 'Dairy', inv);
+
   const p2 = find('Product 2');
   await store.update(p2.id, { ...p2, name: 'Edited here' });
   r = await sync();

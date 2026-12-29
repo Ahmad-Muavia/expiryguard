@@ -1,8 +1,8 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import ProductForm from './ProductForm.jsx';
 import { LABEL_TYPES } from '../services/dateParser.js';
 import { formatDate } from '../utils/dateUtils.js';
-import { supportsQuantity } from '../services/storageService.js';
+import BarcodePicker from './BarcodePicker.jsx';
 
 // form field <-> parser label type
 const FIELD_FOR_TYPE = { mfg: 'mfgDate', exp: 'expiryDate', bb: 'bestBeforeDate' };
@@ -13,8 +13,9 @@ const valueOf = (c) => (c && c.selected !== null ? c.interpretations[c.selected]
 /**
  * Review screen after OCR: shows detected dates, lets the user resolve ambiguity,
  * assign dates to fields, edit everything, and finally save.
+ * barcode / found: the barcode seen while scanning and the product it belongs to (or null)
  */
-export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving }) {
+export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving, barcode = '', found = null, onLookup }) {
   const [candidates, setCandidates] = useState(() => parsed.candidates.map((c) => ({ ...c })));
 
   // Which candidate currently feeds each form field
@@ -27,13 +28,24 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
   const [values, setValues] = useState(() => {
     const byId = (id) => parsed.candidates.find((c) => c.id === id);
     return {
-      name: parsed.productNameGuess || '',
-      ...(supportsQuantity() && { quantity: 1 }),
+      name: found?.name || parsed.productNameGuess || '',
+      quantity: 1,
+      barcode,
+      batchNo: '',
+      category: found?.category || '',
+      unitCost: found?.unitCost ?? '',
       mfgDate: valueOf(byId(parsed.fields.mfg)),
       expiryDate: valueOf(byId(parsed.fields.exp)),
       bestBeforeDate: valueOf(byId(parsed.fields.bb)),
     };
   });
+
+  // The barcode says exactly which product it is, so its name replaces one read from the picture.
+  const lookup = useCallback(async (code) => {
+    const p = await onLookup(code);
+    if (p?.name) setValues((v) => ({ ...v, name: p.name, category: p.category || v.category, unitCost: v.unitCost === '' ? p.unitCost ?? '' : v.unitCost }));
+    return !!p?.name;
+  }, [onLookup]);
 
   const cById = (id) => candidates.find((c) => c.id === id);
 
@@ -114,6 +126,15 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
         <p className="muted small">Check every field against the product. Correct anything that is wrong, then save.</p>
         <ProductForm
           values={values}
+          top={(errors) => (
+            <BarcodePicker
+              value={values.barcode}
+              onChange={(v) => handleFieldChange('barcode', v)}
+              onLookup={lookup}
+              error={errors.barcode}
+              initialMessage={barcode ? (found ? `Recognised by its barcode (${found.source}).` : 'New barcode. Type the name once; it is remembered for next time.') : ''}
+            />
+          )}
           onChange={handleFieldChange}
           onSubmit={(v) => onSave({ ...v, ocrText: ocr?.text || '' })}
           submitLabel={saving ? 'Saving…' : '✔ Confirm and Save Product'}
@@ -122,7 +143,9 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
           blockingError={blockingError}
           nameSuggestions={parsed.productNameSuggestions || []}
           hints={{
-            name: parsed.productNameGuess
+            name: found
+              ? ''
+              : parsed.productNameGuess
               ? (parsed.productNameSuggestions || []).length > 1
                 ? 'Filled in from the largest text on the pack. Click another suggestion or edit it if wrong.'
                 : 'Filled in from the largest text on the pack. Edit it if wrong.'

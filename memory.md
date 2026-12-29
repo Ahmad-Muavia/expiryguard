@@ -35,6 +35,20 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Inventory dashboard, action center, faster scanning
+
+- **What:** batch number, unit cost, category and barcode per product; management dashboard; Action
+  Center with stock actions; CSV export; sample stock; new status **Urgent** (1–7 days).
+- **Scanning:** the name step before reading is gone. The barcode (own products first) or the picture
+  gives the name. A photo without a date took 42 s because every angle was tried four times; now about
+  9 s (each angle once, no new try after 8 s). UPCitemdb removed: it blocks browser requests.
+- **Files:** `inventoryAnalytics.js`, `sampleData.js`, `utils/stock.js`, `Dashboard.jsx`, `Actions.jsx`,
+  `StockModal.jsx`, `BarcodePicker.jsx`, `Scan.jsx`, `storageService.js`, `server/`, both SQL schemas.
+- **Tested:** `test:inventory`, `test:sqlserver`, `test:sync`, `test:scan`, `test:parser`, `test:storage`,
+  `test-datecode-model --quick`, and the full flow in Edge. The Supabase SQL was run on a local
+  Postgres engine, **not** on a real Supabase project.
+- **Review notes:** run `supabase/schema.sql` again before using this version with Supabase.
+
 ### 2026-12-29 – Supabase to SQL Server sync
 
 - **What:** `npm run sync` (and `npm run dev`, every minute) copies the signed-in user's products from

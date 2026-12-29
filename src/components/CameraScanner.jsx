@@ -204,10 +204,6 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
       if (!bc) {
         const { detectBarcodeFromDataUrl: detect } = await import('../services/barcodeService.js');
         bc = await detect(dataUrl).catch(() => null);
-        if (bc) {
-          const { lookupBarcode: lookup } = await import('../services/barcodeService.js');
-          bc = { ...bc, product: await lookup(bc.rawValue).catch(() => null) };
-        }
       }
       finish(dataUrl, { source: 'manual', barcode: bc });
     } catch (err) {

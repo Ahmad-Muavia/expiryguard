@@ -5,6 +5,7 @@
 
 export const STATUS = {
   SAFE: 'safe',
+  URGENT: 'urgent',
   SOON: 'soon',
   TODAY: 'today',
   EXPIRED: 'expired',
@@ -13,6 +14,7 @@ export const STATUS = {
 
 export const STATUS_LABELS = {
   safe: 'Safe',
+  urgent: 'Urgent',
   soon: 'Expiring Soon',
   today: 'Expires Today',
   expired: 'Expired',
@@ -57,6 +59,7 @@ export function getExpiryInfo(expiryValue, today = new Date()) {
   let status;
   if (days < 0) status = STATUS.EXPIRED;
   else if (days === 0) status = STATUS.TODAY;
+  else if (days <= 7) status = STATUS.URGENT;
   else if (days <= 30) status = STATUS.SOON;
   else status = STATUS.SAFE;
   return { status, daysRemaining: days, effectiveDate: eff };

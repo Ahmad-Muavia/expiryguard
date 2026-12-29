@@ -40,3 +40,30 @@ CREATE TABLE dbo.CloudSync (
   CloudId   CHAR(36) NOT NULL CONSTRAINT PK_CloudSync PRIMARY KEY,
   ProductId INT NOT NULL
 );
+
+-- Inventory columns, added to tables created before they existed.
+IF COL_LENGTH(N'dbo.Products', N'BatchNo') IS NULL
+ALTER TABLE dbo.Products ADD
+  Barcode   NVARCHAR(32) NULL,
+  BatchNo   NVARCHAR(40) NULL,
+  Category  NVARCHAR(40) NULL,
+  UnitCost  DECIMAL(12,2) NULL,
+  StockCost AS Quantity * UnitCost;
+
+-- A sold-out batch has quantity 0.
+IF EXISTS (SELECT 1 FROM sys.check_constraints WHERE name = N'CK_Products_Quantity' AND definition LIKE N'%(1)%')
+BEGIN
+  ALTER TABLE dbo.Products DROP CONSTRAINT CK_Products_Quantity;
+  ALTER TABLE dbo.Products ADD CONSTRAINT CK_Products_Quantity CHECK (Quantity >= 0);
+END;
+
+-- What was done with the stock: sold, removed, returned, received, and finished tasks.
+IF OBJECT_ID(N'dbo.StockActions', N'U') IS NULL
+CREATE TABLE dbo.StockActions (
+  ActionId   INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_StockActions PRIMARY KEY,
+  ProductId  INT NOT NULL CONSTRAINT FK_StockActions_Products REFERENCES dbo.Products (ProductId) ON DELETE CASCADE,
+  ActionType VARCHAR(20) NOT NULL,
+  Quantity   INT NOT NULL,
+  Note       NVARCHAR(200) NOT NULL CONSTRAINT DF_StockActions_Note DEFAULT N'',
+  CreatedAt  DATETIME2(3) NOT NULL CONSTRAINT DF_StockActions_CreatedAt DEFAULT SYSDATETIME()
+);

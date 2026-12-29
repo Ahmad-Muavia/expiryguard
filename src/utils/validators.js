@@ -31,11 +31,17 @@ export function validateProduct(p) {
   if (!p.name || !p.name.trim()) errors.name = 'Product name is required.';
   else if (p.name.trim().length > 120) errors.name = 'Product name is too long (max 120 characters).';
 
-  // Not every store has a quantity (see supportsQuantity)
   if (p.quantity !== undefined) {
-    const q = Number(p.quantity);
-    if (!Number.isInteger(q) || q < 1 || q > 1000000) errors.quantity = 'Quantity must be a whole number from 1 to 1,000,000.';
+    const q = p.quantity === '' ? NaN : Number(p.quantity);
+    if (!Number.isInteger(q) || q < 0 || q > 1000000) errors.quantity = 'Quantity must be a whole number from 0 to 1,000,000.';
   }
+  if (p.unitCost !== undefined && p.unitCost !== null && p.unitCost !== '') {
+    const c = Number(p.unitCost);
+    if (!(c >= 0 && c <= 10000000)) errors.unitCost = 'Unit cost must be a number from 0 to 10,000,000.';
+  }
+  if (p.barcode && !/^[0-9A-Za-z .-]{1,32}$/.test(p.barcode)) errors.barcode = 'Barcode: use up to 32 digits or letters.';
+  if (p.batchNo && String(p.batchNo).length > 40) errors.batchNo = 'Batch number is too long (max 40 characters).';
+  if (p.category && String(p.category).length > 40) errors.category = 'Category is too long (max 40 characters).';
 
   const mfgErr = validateDateValue(p.mfgDate, 'Manufacturing date');
   const expErr = validateDateValue(p.expiryDate, 'Expiry date');

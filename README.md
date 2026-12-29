@@ -44,6 +44,7 @@ npm run build        # production build into dist/
 npm run preview      # serve the production build
 npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
+npm run test:inventory # dashboard numbers, tasks, CSV export, stock actions
 npm run test:storage # storage layer (browser mode) and the scan-history record
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
 npm run test:model   # model parity (JS + ONNX vs PyTorch) + end-to-end accuracy on held-out images
@@ -96,14 +97,16 @@ JavaScript engine (same results, about 6x slower).
 
 | Area | What it does |
 |---|---|
-| Dashboard | Totals, expiring soon, expired, no-expiry counts; alerts; recently scanned |
+| Dashboard | Inventory risk: cost and units expiring within 30 days, expired stock, charts by time to expiry and by category (click to filter), suggested actions, CSV export, sample stock for demonstrations |
+| Action Center | Today's tasks, most urgent first; record units sold, removed, returned or received; mark tasks done; recent activity and recorded waste |
+| Product catalogue | A barcode saved once fills in the name, category and unit cost the next time (searched in your saved products first, then online in Open Food Facts) |
 | Scan | Live webcam with automatic date detection (text outlined live, continues by itself), Capture now, camera switcher, photo upload, whole-picture reading with progress, crop/rotate & read again, raw OCR text |
 | Product name | Suggested from the largest text on the pack (two-line names joined, packaging text such as ingredients/price/address ignored, both engines combined); products saved before are recognised |
 | Date recognition | Pakistani label formats (day-first dates, DRAP `MM-YYYY`, `DDMMMYY`, bottle codes `M`/`E`/`P`). Labels MFG/MFD/Mfg. Date/DOM/Manufactured/PROD, EXP/Expiry/Expiration/Use by/Use before, BB/BBE/B.B/B.B.E/Best before, PKD/Packed on/Packing date; formats DD/MM/YYYY, MM/DD/YYYY, YYYY-MM-DD, DD.MM.YYYY, MM/YYYY, YYYY/MM, MMM YYYY, DD MMM YYYY, MMM DD, YYYY, 2-digit years, and MM/YY only next to a label. Digit codes without separators: see [Digit codes](#digit-codes-and-day-first-reading) |
 | Ambiguity | Evidence first (another date on the label like `25/05/2025` proves DD/MM; or MFG must be before EXP). If nothing decides, the date is read **day-first (DD/MM/YYYY)**, says so, and offers the month-first reading to pick instead |
 | Display | All dates are shown as DD/MM/YYYY (month-only dates as MM/YYYY) |
 | My Products | Search, filter by status, view details (incl. original OCR text), edit, delete with confirmation |
-| Status | Safe (>30 days), Expiring Soon (1–30), Expires Today, Expired, Unknown. Recalculated live every time. Month-only expiry counts to the end of that month. If there is no expiry date, the best-before date is used |
+| Status | Safe (>30 days), Expiring Soon (8–30), Urgent (1–7), Expires Today, Expired, Unknown. Recalculated live every time. Month-only expiry counts to the end of that month. If there is no expiry date, the best-before date is used |
 | Alerts | Products needing attention, 30/15/7/1-day reminder groups, browser notifications (once per product per session) |
 
 ### Digit codes and day-first reading
@@ -132,7 +135,8 @@ it, the app works as before with browser storage.
 
 1. Create a free project at https://supabase.com (any name and region).
 2. In the project: **SQL Editor → New query**, paste the whole of [`supabase/schema.sql`](supabase/schema.sql),
-   and click **Run**. This creates the `products` and `scans` tables, the private `scan-photos` bucket,
+   and click **Run** (run it again after an update; it only adds what is missing). This creates the
+   `products`, `scans` and `stock_actions` tables, the private `scan-photos` bucket,
    and the access rules (each user sees only their own data).
 3. **Project Settings → API** (or the **Connect** button): copy the *Project URL* and the *anon* /
    *publishable* key.
@@ -150,7 +154,8 @@ What is stored:
 
 | Table | One row per | Main columns |
 |---|---|---|
-| `products` | saved product | name, mfg_date, expiry_date, best_before_date (`YYYY-MM-DD` or `YYYY-MM`), ocr_text, photo_path, scan_date, updated_at |
+| `products` | saved product | name, mfg_date, expiry_date, best_before_date (`YYYY-MM-DD` or `YYYY-MM`), quantity, barcode, batch_no, category, unit_cost, ocr_text, photo_path, scan_date, updated_at |
+| `stock_actions` | stock change or finished task | product_id, action_type, quantity, note, created_at |
 | `scans` | saved scan | source (camera / upload / manual), ocr_text, ocr_confidence, `detected` (what the app read), `saved` (what you saved), `corrections` (fields you changed: detected vs saved), candidates (every date found), warnings, photo_path |
 | storage `scan-photos` | product photo | `<user id>/<product id>.jpg`, at most 1280 px |
 
@@ -178,7 +183,8 @@ you can open in SQL Server Management Studio.
 
 `DaysRemaining` and `Status` are calculated by SQL Server from today's date whenever the table is read.
 Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring Soon** (8–30), **Safe**
-(over 30) or **Unknown** (no date). The app's own screens show 1–30 days as *Expiring Soon*.
+(over 30) or **Unknown** (no date), as in the app. `StockCost` is quantity x unit cost, and
+`dbo.StockActions` lists what was sold, removed, returned or received.
 
 - Edits and deletions in the app change the table; changes made in SSMS show after reloading the app.
 - Products saved in this browser before are offered once: **Copy to SQL Server**.
@@ -195,8 +201,9 @@ Products saved on the website (Supabase) can be copied to SQL Server on this com
    sign-in is kept in `%LOCALAPPDATA%\ExpiryGuard\supabase-session.json` (delete it to sign out).
 3. While `npm run dev` runs, products are copied every minute. `npm run sync` copies them right away.
 
-- One way only: nothing in Supabase is changed. New products are added with quantity 1.
-- If a product was edited in both places, the newer edit is kept. The quantity set here always stays.
+- One way only: nothing in Supabase is changed. Stock actions (the history) are not copied, only the
+  resulting quantity.
+- If a product was edited in both places, the newer edit is kept.
 - Deletions are not copied. A product deleted from SQL Server does not come back.
 - Only products saved while **signed in** on the website are in Supabase.
 - Tests: `npm run test:sync` (stand-in Supabase server, temporary database).

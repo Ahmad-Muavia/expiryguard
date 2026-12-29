@@ -1,6 +1,7 @@
 // Reminder tiers (30 / 15 / 7 / 1 days) calculated from saved products.
 import { getExpiryInfo, STATUS } from '../utils/dateUtils.js';
 import { statusDateOf } from './storageService.js';
+import { inStock } from '../utils/stock.js';
 
 export const REMINDER_TIERS = [
   { days: 30, label: '30-day reminder', range: '16–30 days left', min: 16, max: 30 },
@@ -22,7 +23,7 @@ export function tierFor(daysRemaining) {
 
 /** Group products into reminder tiers + expired list. */
 export function groupReminders(products) {
-  const enriched = withExpiryInfo(products);
+  const enriched = withExpiryInfo(products.filter(inStock));
   const groups = REMINDER_TIERS.map((t) => ({ ...t, products: [] }));
   const expired = [];
   for (const p of enriched) {
@@ -40,7 +41,7 @@ export function groupReminders(products) {
 
 /** Products that need attention now (expired, today, or within 30 days). */
 export function getAlerts(products) {
-  return withExpiryInfo(products)
-    .filter((p) => [STATUS.EXPIRED, STATUS.TODAY, STATUS.SOON].includes(p.info.status))
+  return withExpiryInfo(products.filter(inStock))
+    .filter((p) => [STATUS.EXPIRED, STATUS.TODAY, STATUS.URGENT, STATUS.SOON].includes(p.info.status))
     .sort((a, b) => a.info.daysRemaining - b.info.daysRemaining);
 }

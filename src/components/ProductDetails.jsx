@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StatusBadge } from './common.jsx';
 import { formatDate, formatDateTime, formatDaysRemaining } from '../utils/dateUtils.js';
+import { formatMoney, stockCost } from '../services/inventoryAnalytics.js';
 import { getPhotoUrl } from '../services/storageService.js';
 
 export default function ProductDetails({ product, onEdit, onDelete }) {
@@ -22,12 +23,16 @@ export default function ProductDetails({ product, onEdit, onDelete }) {
         <dd><StatusBadge status={info.status} /></dd>
         <dt>Days remaining</dt>
         <dd>{formatDaysRemaining(info.daysRemaining)}</dd>
-        {product.quantity && (
-          <>
-            <dt>Quantity</dt>
-            <dd>{product.quantity}</dd>
-          </>
-        )}
+        <dt>Quantity</dt>
+        <dd>{product.quantity ?? 1}</dd>
+        <dt>Stock cost</dt>
+        <dd>{stockCost(product) === null ? '—' : `${formatMoney(stockCost(product))} (Rs. ${Number(product.unitCost).toLocaleString('en-US')} each)`}</dd>
+        <dt>Batch</dt>
+        <dd>{product.batchNo || '—'}</dd>
+        <dt>Category</dt>
+        <dd>{product.category || '—'}</dd>
+        <dt>Barcode</dt>
+        <dd>{product.barcode || '—'}</dd>
         <dt>Manufacturing date</dt>
         <dd>{formatDate(product.mfgDate)}</dd>
         <dt>Expiry date</dt>

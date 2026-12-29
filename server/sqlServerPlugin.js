@@ -46,12 +46,17 @@ export function createHandler(store) {
     };
     try {
       checkCaller(req);
-      const [resource, id] = path.slice(BASE.length + 1).split('/');
-      const route = `${req.method} ${resource}${id ? '/id' : ''}`;
+      const [resource, id, sub] = path.slice(BASE.length + 1).split('/');
+      const route = `${req.method} ${resource}${id ? '/id' : ''}${sub ? `/${sub}` : ''}`;
       if (route === 'GET status') return send(200, { sqlServer: true, database: store.database });
       if (route === 'GET products') return send(200, await store.list());
       if (route === 'POST products') return send(200, await store.add(await readJson(req)));
       if (route === 'PUT products/id') return send(200, await store.update(id, await readJson(req)));
+      if (route === 'GET actions') return send(200, await store.actions());
+      if (route === 'POST products/id/actions') {
+        await store.recordAction(id, await readJson(req));
+        return send(200, null);
+      }
       if (route === 'DELETE products/id') {
         await store.remove(id);
         return send(200, null);
