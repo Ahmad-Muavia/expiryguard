@@ -1,6 +1,6 @@
 // Stock facts shared by the browser and the local server.
 
-/** Stock actions and how each changes the quantity. 'done' / 'reopened' only track a task. */
+/** Stock actions and how each changes the quantity. 'done' / 'reopened' are tasks in older histories. */
 export const ACTION_EFFECT = { sold: -1, removed: -1, returned: -1, received: 1, done: 0, reopened: 0 };
 
 export const ACTION_LABELS = {

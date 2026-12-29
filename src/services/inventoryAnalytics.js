@@ -1,10 +1,9 @@
 // Dashboard numbers, recommendations and CSV export. Plain rules on saved data, no prediction.
 import { withExpiryInfo } from './reminderService.js';
-import { STATUS, STATUS_LABELS, daysBetween } from '../utils/dateUtils.js';
+import { STATUS, STATUS_LABELS } from '../utils/dateUtils.js';
 import { inStock, quantityOf } from '../utils/stock.js';
 
 export const RISK_DAYS = 30;
-const TASK_DAYS = 15;
 
 /** Every batch in stock falls in exactly one of these, so they add up to the total. */
 export const BUCKETS = [
@@ -105,34 +104,6 @@ export function sortRows(rows, key, descending = false) {
     const order = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true }) : x - y;
     return (descending ? -order : order) || byExpiry(a, b);
   });
-}
-
-/**
- * Today's tasks: expired stock, stock expiring within 15 days, and products without a date.
- * A task marked done opens again when the product reaches its next stage (e.g. promotion -> mark down).
- */
-export function buildTasks(products, actions, today = new Date()) {
-  const latest = new Map(); // product|stage -> newest done/reopened
-  for (const a of actions) {
-    if (a.type !== 'done' && a.type !== 'reopened') continue;
-    const key = `${a.productId}|${a.note}`;
-    if (!latest.has(key) || latest.get(key).createdAt < a.createdAt) latest.set(key, a);
-  }
-  return withExpiryInfo(products.filter(inStock), today)
-    .filter((p) => p.info.daysRemaining === null || p.info.daysRemaining <= TASK_DAYS)
-    .sort(byExpiry)
-    .map((product) => {
-      const action = recommend(product.info);
-      return { product, action, done: latest.get(`${product.id}|${action}`)?.type === 'done' };
-    });
-}
-
-/** Cost of stock recorded as removed in the last 30 days. */
-export function recordedWaste(products, actions, today = new Date()) {
-  const byId = new Map(products.map((p) => [p.id, p]));
-  return actions
-    .filter((a) => a.type === 'removed' && daysBetween(new Date(a.createdAt), today) <= 30)
-    .reduce((s, a) => s + a.quantity * Number(byId.get(a.productId)?.unitCost || 0), 0);
 }
 
 function csvCell(v) {

@@ -3,7 +3,6 @@ import Home from './pages/Home.jsx';
 import Scan from './pages/Scan.jsx';
 import Products from './pages/Products.jsx';
 import Alerts from './pages/Alerts.jsx';
-import Actions from './pages/Actions.jsx';
 import Analysis from './pages/Analysis.jsx';
 import { loadProducts, localProductsToImport, importLocalProducts, dismissImport } from './services/storageService.js';
 import { isSqlServerActive } from './services/sqlServerClient.js';
@@ -15,7 +14,6 @@ const PAGES = [
   { key: 'home', label: 'Dashboard' },
   { key: 'scan', label: 'Scan Product' },
   { key: 'products', label: 'My Products' },
-  { key: 'actions', label: 'Action Center' },
   { key: 'analysis', label: 'Category Analysis' },
   { key: 'alerts', label: 'Expiry Alerts' },
 ];
@@ -93,9 +91,6 @@ export default function App() {
       break;
     case 'products':
       page = <Products products={products} onChanged={refresh} navigate={navigate} focusId={route.param} />;
-      break;
-    case 'actions':
-      page = <Actions products={products} onChanged={refresh} navigate={navigate} />;
       break;
     case 'analysis':
       page = <Analysis products={products} navigate={navigate} />;

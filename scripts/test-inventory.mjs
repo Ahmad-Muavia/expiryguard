@@ -1,7 +1,7 @@
-// Dashboard numbers, tasks, CSV and browser-mode stock actions: `npm run test:inventory`
+// Dashboard numbers, CSV and browser-mode stock actions: `npm run test:inventory`
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
-const { analyze, timeline, sortRows, buildTasks, toCsv, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
+const { analyze, timeline, sortRows, toCsv } = await import('../src/services/inventoryAnalytics.js');
 const { findInCatalogue } = await import('../src/services/catalogue.js');
 const { addProduct, loadProducts, recordAction, loadActions, deleteProduct } = await import('../src/services/storageService.js');
 const { withExpiryInfo, getAlerts } = await import('../src/services/reminderService.js');
@@ -40,14 +40,6 @@ check('sorting: missing values last both ways', ids(sortRows(rows, 'cost')).ends
 check('without any cost, units are measured', !analyze(stock.map((x) => ({ ...x, unitCost: null })), {}, today).hasCost);
 check('empty stock', analyze([], {}, today).rows.length === 0);
 check('sold-out products raise no alert', !getAlerts([p('gone', 0, { quantity: 0 })]).length);
-
-const at = (s) => new Date(2026, 11, 31, 10, 0, s).toISOString();
-const done = { productId: 'week', type: 'done', note: 'Move to front, mark down', createdAt: at(1) };
-const isDone = (acts, day = today) => buildTasks(stock, acts, day).find((t) => t.product.id === 'week').done;
-check('tasks: expired to 15 days and missing dates', buildTasks(stock, [], today).map((t) => t.product.id).join() === 'old,now,week,two,none');
-check('done, then reopened', isDone([done]) && !isDone([done, { ...done, type: 'reopened', createdAt: at(2) }]));
-check('done task opens again at the next stage', !isDone([done], new Date(2027, 0, 7)));
-check('recorded waste', recordedWaste(stock, [{ productId: 'old', type: 'removed', quantity: 3, createdAt: at(0) }, { productId: 'old', type: 'sold', quantity: 2, createdAt: at(0) }], today) === 300);
 
 const csv = toCsv(withExpiryInfo([p('=1+1', 3), p('Milk, "full"\nدودھ', 3)], today));
 check('CSV: formulas disarmed, quotes and Urdu kept', csv.includes("'=1+1,") && csv.includes('"Milk, ""full""\nدودھ"') && csv.startsWith('\uFEFFProduct,'), csv);

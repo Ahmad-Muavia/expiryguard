@@ -61,7 +61,7 @@ check('sales and special cases never on localhost', (await addDemoSales('localho
 check('past sales do not change the stock', (await addDemoSales('demo.example')) > 250 && (await loadProducts()).reduce((s, p) => s + p.quantity, 0) === before);
 await addDemoSpecialCases('demo.example');
 const types = new Set((await loadActions()).map((a) => a.type));
-check('special cases once, with every kind of movement', (await loadProducts()).length === 68 && ['sold', 'removed', 'returned', 'received', 'done'].every((t) => types.has(t)) && (await addDemoSpecialCases('demo.example')) === 0, [...types]);
+check('special cases once, with every kind of movement', (await loadProducts()).length === 68 && ['sold', 'removed', 'returned', 'received'].every((t) => types.has(t)) && (await addDemoSpecialCases('demo.example')) === 0, [...types]);
 
 console.log(failures ? `\n${failures} FAILED` : '\nAll storage tests passed');
 process.exit(failures ? 1 : 0);

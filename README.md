@@ -50,7 +50,7 @@ npm run preview      # serve the production build
 npm test             # all tests below (the model test takes ~15 min; npm run test:quick ~4 min)
 npm run test:parser  # date-parser tests (Pakistani formats, ambiguity rules, OCR noise)
 npm run test:stock     # same product or not, deliveries, sales over batches, category analysis
-npm run test:inventory # dashboard numbers, tasks, CSV export, stock actions
+npm run test:inventory # dashboard numbers, CSV export, stock actions
 npm run test:storage # browser storage, as used by the online demo
 npm run test:sqlserver # SQL Server storage (uses a temporary database)
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
@@ -106,7 +106,6 @@ JavaScript engine (same results, about 6x slower).
 | Area | What it does |
 |---|---|
 | Dashboard | Stock by time to expiry in cost or units. Click a number, a category or a day (or drag across several days) to filter everything; search, sort, page and export the list. A row opens a side panel with shelf life, history and a form to record sales, removals, returns and deliveries. Several batches can be removed at once |
-| Action Center | Today's tasks, most urgent first; record units sold, removed, returned or received; mark tasks done; recent activity and recorded waste |
 | Product catalogue | A barcode saved once fills in the name, category, unit cost and units per carton the next time (searched in your saved products first, then online in Open Food Facts). The carton may have another barcode than the pack. **My Products → Import product list** adds products from a CSV file (from Excel: *Save as CSV*) before their first delivery |
 | Deliveries | Cartons x units per carton = units. The same product with the same expiry date is added to that batch; another expiry date starts a new batch, so older stock keeps its own date. The form says what saving will do; **Undo** takes back the last one. A name read from the picture that matches a saved product is confirmed by a person first |
 | Sales | A sale takes the batches that expire first, or only the chosen batch |
@@ -174,7 +173,7 @@ Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring So
 src/
   components/   Dashboard, CameraScanner (live auto-detect), DateConfirmation, DateField,
                 ProductForm, ImageCropper, ProductTable, ProductDetails, AlertPanel, common
-  pages/        Home, Scan, Products, Actions, Analysis, Alerts
+  pages/        Home, Scan, Products, Analysis, Alerts
   services/     cameraService (getUserMedia), ocrService (Tesseract.js), dateCodeService (model in
                 Web Workers), scanPipeline (runs the engines), combineResults (merges them),
                 zoomRead (enlarges small date codes),

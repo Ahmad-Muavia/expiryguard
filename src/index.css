@@ -110,12 +110,6 @@ ul.notice { padding-left: 2rem; }
 
 /* ---------- Dashboard ---------- */
 .subtitle { margin: 0.2rem 0 0; color: var(--text); }
-.stats { display: grid; margin-bottom: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
-.stat { padding: 0.8rem 1.1rem; }
-.stat + .stat { border-left: 1px solid var(--line); }
-.stat-value { font-size: 1.45rem; font-weight: 600; line-height: 1.3; }
-.stat-label { color: var(--gray); font-size: 0.87rem; }
-.stats-3 { grid-template-columns: repeat(3, 1fr); }
 
 .alert-panel { border-top: 1px solid var(--line); }
 .alert-row { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
@@ -296,25 +290,12 @@ input:focus, select:focus { outline: 2px solid #9ccdb3; border-color: var(--gree
 /* Offer to copy browser products */
 .import-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
 
-/* ---------- Inventory dashboard and action center ---------- */
+/* ---------- Inventory dashboard ---------- */
 .flush { margin: 0; }
 .link-cell { background: none; border: 0; padding: 0; font: inherit; font-weight: 600; color: var(--text); text-align: left; cursor: pointer; }
 .link-cell:hover { text-decoration: underline; }
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 1rem; }
-.tasks { margin-bottom: 1rem; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); }
-.tasks:empty { display: none; }
-.task { display: flex; align-items: center; flex-wrap: wrap; gap: 0.5rem 1rem; padding: 0.6rem 1.1rem; }
-.task + .task { border-top: 1px solid var(--line); }
-.task .badge { width: 8.5rem; }
-.task-buttons { min-width: 14rem; justify-content: flex-end; }
-.task-main { flex: 1 1 260px; }
-.task-done { background: var(--gray-light); }
-.task-buttons { display: flex; gap: 0.4rem; }
-.activity ul { list-style: none; margin: 0; padding: 0; }
-.activity li { display: flex; justify-content: space-between; gap: 1rem; flex-wrap: wrap; padding: 0.45rem 0; border-bottom: 1px solid var(--gray-light); font-size: 0.92rem; }
 @media (max-width: 640px) {
-  .stats-3 { grid-template-columns: 1fr; }
-  .stat + .stat { border-left: 0; border-top: 1px solid var(--line); }
   .topbar { padding: 0 1rem; gap: 0; }
   .nav { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .nav a { flex: none; padding: 0 0.7rem; min-height: 40px; }

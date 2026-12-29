@@ -73,7 +73,7 @@ export default function Analysis({ products, navigate }) {
         <label className="lead">Supplier delivers in <input type="number" min="1" max="60" value={lead} onChange={(e) => changeLead(e.target.value)} /> days</label>
       </div>
       {!a.hasSales && (
-        <div className="notice notice-info">No sales are recorded yet, so sales speed cannot be worked out. Record sales from the dashboard or the Action Center and this page fills in.</div>
+        <div className="notice notice-info">No sales are recorded yet, so sales speed cannot be worked out. Record sales from the dashboard and this page fills in.</div>
       )}
 
       <section className="block block-list">

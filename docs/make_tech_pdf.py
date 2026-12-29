@@ -62,7 +62,7 @@ SECTIONS = [
      "What you see and click in the browser: pages, buttons, forms and the review screen.",
      [
          ("React 18", "A JavaScript library for building user interfaces from components.",
-          "Builds every page (Dashboard, Scan Product, My Products, Action Center, Expiry Alerts) and component: the live camera view, "
+          "Builds every page (Dashboard, Scan Product, My Products, Category Analysis, Expiry Alerts) and component: the live camera view, "
           "the review form with name suggestions, date choices and status, the product table and alerts."),
          ("Vite 8", "A development server and build tool for web apps.",
           "Runs the app on http://localhost:5173 while developing (<i>npm run dev</i>), reloads on code changes, and "

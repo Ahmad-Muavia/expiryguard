@@ -1,6 +1,5 @@
 // Sample stock for the online demo, which has no database. Every batch number starts with DEMO-.
 import { addProduct, loadActions, loadProducts } from './storageService.js';
-import { buildTasks } from './inventoryAnalytics.js';
 import { isSqlServerActive } from './sqlServerClient.js';
 
 const PREFIX = 'DEMO-';
@@ -78,9 +77,9 @@ export function sampleSales(find, today = new Date()) {
   });
 }
 
-/** Past removals, returns, deliveries and tasks. `tasks` come from buildTasks. */
-export function sampleHistory(find, tasks, today = new Date()) {
-  const past = [
+/** Past removals, returns and deliveries. */
+export function sampleHistory(find, today = new Date()) {
+  return [
     ['Ice cream 1L', 'sold', 60, 9, 'Sample sale'], ['Ice cream 1L', 'sold', 60, 4, 'Sample sale'], ['Eye drops 10ml', 'sold', 25, 6, 'Sample sale'],
     ['Sliced bread', 'removed', 15, 8, 'Sample: past its date'], ['Yogurt 400g', 'removed', 9, 5, 'Sample: damaged in the fridge'], ['Potato chips', 'removed', 6, 2, 'Sample: torn packs'],
     ['Cough syrup', 'returned', 24, 12, 'Sample: too much stock'], ['Fruit cake', 'returned', 12, 3, 'Sample: wrong flavour delivered'],
@@ -89,8 +88,6 @@ export function sampleHistory(find, tasks, today = new Date()) {
     const batch = find(name);
     return batch ? [{ productId: batch.id, type, quantity, note, createdAt: daysAgo(today, ago) }] : [];
   });
-  const samples = tasks.filter((t) => t.product.batchNo?.startsWith(PREFIX) && t.product.info.daysRemaining > 0);
-  return [...past, ...samples.slice(0, 3).map((t, i) => ({ productId: t.product.id, type: 'done', quantity: 0, note: t.action, createdAt: daysAgo(today, 0.05 * (i + 1)) }))];
 }
 
 /** Only the website is a demo. On this computer the app shows the real products only. */
@@ -125,6 +122,5 @@ export async function addDemoSpecialCases(host, today = new Date()) {
   if (!isOnlineDemo(host) || localStorage.getItem(SPECIAL_KEY)) return 0;
   localStorage.setItem(SPECIAL_KEY, today.toISOString());
   for (const p of sampleSpecialCases(today)) await addProduct(p);
-  const products = await loadProducts();
-  return addActions(sampleHistory(finder(products), buildTasks(products, [], today), today));
+  return addActions(sampleHistory(finder(await loadProducts()), today));
 }

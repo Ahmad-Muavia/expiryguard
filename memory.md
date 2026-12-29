@@ -35,6 +35,16 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Action Center removed
+
+- **What:** the *Action Center* page and its menu entry are gone, with the code only it used (task list,
+  recorded waste). Sales, removals, returns and deliveries are recorded in the dashboard's side panel or
+  under My Products, as before. The sample products were also deleted from the `ExpiryGuard` database.
+- **Why:** requested.
+- **Files:** `pages/Actions.jsx` (deleted), `App.jsx`, `Analysis.jsx`, `inventoryAnalytics.js`, `sampleData.js`,
+  `StockModal.jsx`, `index.css`, tests, README, tech PDF.
+- **Tested:** `test:inventory`, `test:storage`, `test:stock`, `test:scan`, `test:parser`, build, pages in Edge.
+
 ### 2026-12-29 – Sample data of every kind
 
 - **What:** 8 more sample products (no date, no cost, no category, no barcode, month-only dates, sold
