@@ -35,6 +35,16 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Supabase to SQL Server sync
+
+- **What:** `npm run sync` (and `npm run dev`, every minute) copies the signed-in user's products from
+  Supabase to SQL Server. One way, no deletions, newer edit wins. New table `dbo.CloudSync` links the ids.
+- **Why:** to see products scanned on the website or a phone in SSMS.
+- **Files:** `server/cloudSync.js`, `server/sqlServer.js`, `server/sqlServerPlugin.js`,
+  `scripts/sync-supabase.mjs`, `scripts/test-cloud-sync.mjs`, `database/sqlserver-schema.sql`.
+- **Tested:** `npm run test:sync` against a stand-in Supabase server. **Not tested** with the real
+  project: on this date its address did not exist in DNS (paused or deleted project).
+
 ### 2026-12-29 – SQL Server (SSMS) storage and quantity
 
 - **What:** products can be saved in a local SQL Server database (`SQLSERVER_HOST` in `.env.local`).

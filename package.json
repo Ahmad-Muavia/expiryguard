@@ -16,7 +16,10 @@
     "test:model": "node scripts/test-datecode-model.mjs",
     "compare:engines": "node scripts/compare-engines.mjs",
     "test:storage": "node scripts/test-storage.mjs",
-    "test:sqlserver": "node scripts/test-sqlserver.mjs"
+    "test:sqlserver": "node scripts/test-sqlserver.mjs",
+    "test:sync": "node scripts/test-cloud-sync.mjs",
+    "sync": "node scripts/sync-supabase.mjs",
+    "sync:login": "node scripts/sync-supabase.mjs login"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.118.0",

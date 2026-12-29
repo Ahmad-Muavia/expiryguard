@@ -186,6 +186,21 @@ Status is **Expired**, **Expires Today**, **Urgent** (1–7 days), **Expiring So
 - It works only on this computer with `npm run dev` or `npm run preview`, not on the Vercel site.
 - Tests: `npm run test:sqlserver` (uses a temporary database). Table: `database/sqlserver-schema.sql`.
 
+#### Copying website scans into SQL Server
+
+Products saved on the website (Supabase) can be copied to SQL Server on this computer:
+
+1. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in `.env.local`, next to the `SQLSERVER_` lines.
+2. Run `npm run sync:login` once and sign in with your website account. The password is not saved; the
+   sign-in is kept in `%LOCALAPPDATA%\ExpiryGuard\supabase-session.json` (delete it to sign out).
+3. While `npm run dev` runs, products are copied every minute. `npm run sync` copies them right away.
+
+- One way only: nothing in Supabase is changed. New products are added with quantity 1.
+- If a product was edited in both places, the newer edit is kept. The quantity set here always stays.
+- Deletions are not copied. A product deleted from SQL Server does not come back.
+- Only products saved while **signed in** on the website are in Supabase.
+- Tests: `npm run test:sync` (stand-in Supabase server, temporary database).
+
 ## 6. Project structure
 
 ```
