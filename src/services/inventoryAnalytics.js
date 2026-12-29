@@ -6,12 +6,13 @@ import { inStock, quantityOf } from '../utils/stock.js';
 export const RISK_DAYS = 30;
 const TASK_DAYS = 15;
 
-export const WINDOWS = [
+/** Every batch in stock falls in exactly one of these, so they add up to the total. */
+export const BUCKETS = [
   { key: 'expired', label: 'Expired', min: -Infinity, max: -1 },
-  { key: 'today', label: 'Today', min: 0, max: 0 },
-  { key: 'week', label: '1–7 days', min: 1, max: 7 },
-  { key: 'fortnight', label: '8–15 days', min: 8, max: 15 },
-  { key: 'month', label: '16–30 days', min: 16, max: RISK_DAYS },
+  { key: 'week', label: 'Due within 7 days', min: 0, max: 7 },
+  { key: 'month', label: 'Due in 8 to 30 days', min: 8, max: RISK_DAYS },
+  { key: 'later', label: 'More than 30 days', min: RISK_DAYS + 1, max: Infinity },
+  { key: 'nodate', label: 'No expiry date', noDate: true },
 ];
 
 /** Quantity x unit cost, or null when the cost is not known (never counted as zero). */
@@ -33,38 +34,77 @@ export function recommend(info) {
   return 'No action needed';
 }
 
-const inWindow = (w) => (p) => p.info.daysRemaining !== null && p.info.daysRemaining >= w.min && p.info.daysRemaining <= w.max;
+/** range: { min, max } in days from today, or { noDate: true }. No range means everything. */
+const inRange = (range) => (p) => {
+  const d = p.info.daysRemaining;
+  if (!range) return true;
+  return range.noDate ? d === null : d !== null && d >= range.min && d <= range.max;
+};
 const total = (list, f) => list.reduce((s, p) => s + (f(p) || 0), 0);
 /** First expired, first out: soonest date first, products without a date last. */
 const byExpiry = (a, b) => (a.info.daysRemaining ?? Infinity) - (b.info.daysRemaining ?? Infinity) || a.name.localeCompare(b.name);
 
-/** Everything the dashboard shows, for all stock or one category / expiry window. */
-export function analyze(products, { category = null, windowKey = null } = {}, today = new Date()) {
-  const stock = withExpiryInfo(products.filter(inStock), today);
-  const measure = stock.some((p) => stockCost(p) !== null) ? 'cost' : 'units';
-  const value = measure === 'cost' ? stockCost : quantityOf;
-  const atRisk = (p) => p.info.daysRemaining !== null && p.info.daysRemaining >= 0 && p.info.daysRemaining <= RISK_DAYS;
+const sums = (list) => ({ batches: list.length, units: total(list, quantityOf), cost: total(list, stockCost) });
+const NEEDS_ATTENTION = { min: -Infinity, max: RISK_DAYS };
 
-  const scope = stock.filter((p) => !category || categoryOf(p) === category);
-  const risk = scope.filter(atRisk);
-  const expired = scope.filter((p) => p.info.status === STATUS.EXPIRED);
-  const group = (list) => ({ batches: list.length, units: total(list, quantityOf), cost: total(list, stockCost) });
+/**
+ * Everything the dashboard shows for the chosen filters. The parts are linked: the time split ignores
+ * the chosen time range and the category list ignores the chosen category, so both stay usable as filters.
+ */
+export function analyze(products, { category = null, range = null, search = '', noCost = false } = {}, today = new Date()) {
+  const q = search.trim().toLowerCase();
+  const stock = withExpiryInfo(products.filter(inStock), today);
+  const found = stock.filter(
+    (p) => (!noCost || stockCost(p) === null) && (!q || [p.name, p.batchNo, p.barcode, p.category].some((x) => (x || '').toLowerCase().includes(q)))
+  );
+  const scope = found.filter((p) => !category || categoryOf(p) === category);
+  const marked = inRange(range || NEEDS_ATTENTION);
 
   const byCategory = new Map();
-  for (const p of stock.filter(atRisk)) byCategory.set(categoryOf(p), (byCategory.get(categoryOf(p)) || 0) + (value(p) || 0));
+  for (const p of found) byCategory.set(categoryOf(p), [...(byCategory.get(categoryOf(p)) || []), p]);
 
-  const selected = WINDOWS.find((w) => w.key === windowKey);
   return {
-    measure,
-    all: group(scope),
-    risk: group(risk),
-    expired: group(expired),
-    noDate: scope.filter((p) => p.info.daysRemaining === null).length,
-    noCost: scope.filter((p) => stockCost(p) === null).length,
-    windows: WINDOWS.map((w) => ({ ...w, value: total(scope.filter(inWindow(w)), value) })),
-    categories: [...byCategory].map(([name, v]) => ({ name, value: v })).sort((a, b) => b.value - a.value),
-    rows: scope.filter(selected ? inWindow(selected) : (p) => atRisk(p) || p.info.status === STATUS.EXPIRED).sort(byExpiry),
+    hasCost: stock.some((p) => stockCost(p) !== null),
+    stock: sums(stock),
+    missingCost: stock.filter((p) => stockCost(p) === null).length,
+    buckets: BUCKETS.map((b) => ({ ...b, ...sums(scope.filter(inRange(b))) })),
+    categories: [...byCategory]
+      .map(([name, list]) => ({ name, all: sums(list), marked: sums(list.filter(marked)) }))
+      .sort((a, b) => b.all.cost - a.all.cost || b.all.units - a.all.units || a.name.localeCompare(b.name)),
+    scope,
+    rows: scope.filter(inRange(range)).sort(byExpiry),
   };
+}
+
+/** Stock by expiry date from today on: `count` steps of `step` days. rows need `info`. */
+export function timeline(rows, { step = 1, count = RISK_DAYS + 1 } = {}) {
+  return Array.from({ length: count }, (_, i) => {
+    const min = i * step;
+    const max = min + step - 1;
+    const products = rows.filter(inRange({ min, max })).sort(byExpiry);
+    return { min, max, products, ...sums(products) };
+  });
+}
+
+const SORT_VALUE = {
+  name: (p) => p.name.toLowerCase(),
+  batch: (p) => p.batchNo || null,
+  category: (p) => p.category || null,
+  expiry: (p) => p.info.daysRemaining,
+  quantity: quantityOf,
+  cost: stockCost,
+};
+
+/** Sorted copy. Missing values stay last in both directions. */
+export function sortRows(rows, key, descending = false) {
+  const value = SORT_VALUE[key];
+  return [...rows].sort((a, b) => {
+    const x = value(a);
+    const y = value(b);
+    if (x === null || y === null) return (x === null) - (y === null) || byExpiry(a, b);
+    const order = typeof x === 'string' ? x.localeCompare(y, undefined, { numeric: true }) : x - y;
+    return (descending ? -order : order) || byExpiry(a, b);
+  });
 }
 
 /**

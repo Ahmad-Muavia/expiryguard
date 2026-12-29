@@ -28,7 +28,7 @@ export default function Alerts({ products }) {
 
   return (
     <div className="alerts-page">
-      <h1>Expiry Alerts</h1>
+      <h1>Expiry alerts</h1>
 
       <section className="card">
         <h3>Browser notifications</h3>
@@ -67,7 +67,7 @@ export default function Alerts({ products }) {
         <p className="muted small">Products that would trigger each reminder today, based on days remaining.</p>
         <div className="tiers">
           {groups.map((g) => (
-            <div key={g.days} className={`tier tier-${g.days}`}>
+            <div key={g.days} className="tier">
               <div className="tier-head">
                 <strong>{g.label}</strong>
                 <span className="muted small">{g.range}</span>
@@ -86,7 +86,7 @@ export default function Alerts({ products }) {
               )}
             </div>
           ))}
-          <div className="tier tier-expired">
+          <div className="tier">
             <div className="tier-head">
               <strong>Expired</strong>
               <span className="muted small">Past expiry date</span>

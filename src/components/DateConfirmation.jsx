@@ -137,7 +137,7 @@ export default function DateConfirmation({ parsed, ocr, onSave, onCancel, saving
           )}
           onChange={handleFieldChange}
           onSubmit={(v) => onSave({ ...v, ocrText: ocr?.text || '' })}
-          submitLabel={saving ? 'Saving…' : '✔ Confirm and Save Product'}
+          submitLabel={saving ? 'Saving…' : 'Confirm and Save Product'}
           busy={saving}
           onCancel={onCancel}
           blockingError={blockingError}

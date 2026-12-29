@@ -82,7 +82,7 @@ export default function Actions({ products, onChanged, navigate }) {
               <div className="task-main">
                 <div className="strong">{t.action}: {p.name}</div>
                 <div className="muted small">
-                  {[p.batchNo && `Batch ${p.batchNo}`, `${quantityOf(p)} units`, p.info.daysRemaining === null ? 'no expiry date' : formatDaysRemaining(p.info.daysRemaining), cost !== null && formatMoney(cost)].filter(Boolean).join(' · ')}
+                  {[p.batchNo && `Batch ${p.batchNo}`, `${quantityOf(p)} ${quantityOf(p) === 1 ? 'unit' : 'units'}`, p.info.daysRemaining === null ? 'no expiry date' : formatDaysRemaining(p.info.daysRemaining), cost !== null && formatMoney(cost)].filter(Boolean).join(' · ')}
                 </div>
               </div>
               <StatusBadge status={p.info.status} />
@@ -94,7 +94,7 @@ export default function Actions({ products, onChanged, navigate }) {
                     {expired ? 'Record removal' : 'Record sale'}
                   </button>
                 )}
-                <button className={`btn btn-sm ${t.done ? 'btn-secondary' : 'btn-primary'}`} disabled={busyId === p.id} onClick={() => toggle(t)}>
+                <button className="btn btn-sm btn-secondary" disabled={busyId === p.id} onClick={() => toggle(t)}>
                   {t.done ? 'Undo' : 'Mark done'}
                 </button>
               </div>

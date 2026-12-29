@@ -81,8 +81,8 @@ export default function Products({ products, onChanged, navigate, focusId }) {
   return (
     <div className="products-page">
       <div className="page-head">
-        <h1>My Products</h1>
-        <button className="btn btn-primary" onClick={() => navigate('scan')}>📷 Scan New Product</button>
+        <h1>My products</h1>
+        <button className="btn btn-primary" onClick={() => navigate('scan')}>Scan product</button>
       </div>
 
       {message && <div className="notice notice-ok">{message}</div>}

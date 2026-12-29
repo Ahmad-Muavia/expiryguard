@@ -285,7 +285,7 @@ export default function CameraScanner({ onCapture, autoDetect = true, onAutoDete
           Auto-detect the date (continue automatically)
         </label>
         <button className={`btn btn-lg ${autoDetect ? 'btn-secondary' : 'btn-primary'}`} onClick={handleCapture} disabled={state !== 'live' || capturing}>
-          {capturing ? 'Capturing…' : '📸 Capture now'}
+          {capturing ? 'Capturing…' : 'Capture now'}
         </button>
       </div>
       <p className="hint center">

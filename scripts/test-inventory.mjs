@@ -1,7 +1,7 @@
 // Dashboard numbers, tasks, CSV and browser-mode stock actions: `npm run test:inventory`
 const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
-const { analyze, buildTasks, toCsv, findInCatalogue, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
+const { analyze, timeline, sortRows, buildTasks, toCsv, findInCatalogue, recordedWaste } = await import('../src/services/inventoryAnalytics.js');
 const { addProduct, loadProducts, recordAction, loadActions, deleteProduct } = await import('../src/services/storageService.js');
 const { withExpiryInfo, getAlerts } = await import('../src/services/reminderService.js');
 
@@ -20,16 +20,23 @@ const p = (id, days, more) => {
 };
 const stock = [p('old', -1), p('now', 0), p('week', 7), p('two', 8, { category: 'Bakery' }), p('edge', 30, { unitCost: null }), p('safe', 31), p('gone', 2, { quantity: 0 }), p('none', 0, { expiryDate: '' })];
 
+const ids = (list) => list.map((r) => r.id).join();
+const bucket = (x, key) => x.buckets.find((b) => b.key === key);
 let a = analyze(stock, {}, today);
-check('at risk: today to 30 days, sold-out left out', a.risk.batches === 4 && a.risk.units === 40, a.risk);
-check('unknown cost is counted as unknown, not zero', a.risk.cost === 3000 && a.noCost === 1, a);
-check('expired is separate from at risk', a.expired.cost === 1000 && a.expired.batches === 1, a.expired);
-check('windows add up to expired + at risk', a.windows.reduce((s, w) => s + w.value, 0) === 4000, a.windows);
-check('categories add up to the cost at risk', a.categories.reduce((s, c) => s + c.value, 0) === a.risk.cost && a.categories[0].name === 'Dairy', a.categories);
-check('rows: soonest first', a.rows.map((r) => r.id).join() === 'old,now,week,two,edge', a.rows.map((r) => r.id));
-a = analyze(stock, { category: 'Bakery', windowKey: 'fortnight' }, today);
-check('filters', a.rows.length === 1 && a.risk.cost === 1000, a.rows);
-check('without any cost, units are measured', analyze(stock.map((x) => ({ ...x, unitCost: null })), {}, today).measure === 'units');
+check('time split: sold-out left out, every batch in one part', a.buckets.map((b) => b.batches).join() === '1,2,2,1,1' && a.stock.batches === 7, a.buckets);
+check('unknown cost is counted as unknown, not zero', bucket(a, 'month').cost === 1000 && bucket(a, 'month').units === 20 && a.missingCost === 1, a.buckets);
+check('categories add up to all stock and to what needs attention', a.categories.reduce((s, c) => s + c.all.cost, 0) === a.stock.cost && a.categories.reduce((s, c) => s + c.marked.batches, 0) === 5, a.categories);
+check('rows: soonest first, no date last', ids(a.rows) === 'old,now,week,two,edge,safe,none', ids(a.rows));
+a = analyze(stock, { category: 'Bakery', range: { min: 8, max: 30 } }, today);
+check('filters combine; the charts keep their other choices', ids(a.rows) === 'two' && bucket(a, 'week').batches === 0 && a.categories.length === 2, a);
+check('no-date and no-cost filters', ids(analyze(stock, { range: { noDate: true } }, today).rows) === 'none' && ids(analyze(stock, { noCost: true }, today).rows) === 'edge');
+check('search looks at name and category', ids(analyze(stock, { search: ' BAKE' }, today).rows) === 'two');
+const rows = analyze(stock, {}, today).rows;
+const days = timeline(rows);
+check('timeline by day: today to 30 days', days.length === 31 && ids(days[0].products) === 'now' && days[7].cost === 1000 && ids(days[30].products) === 'edge', days);
+check('timeline by week', timeline(rows, { step: 7, count: 12 }).map((w) => w.batches).join() === '1,2,0,0,2,0,0,0,0,0,0,0');
+check('sorting: missing values last both ways', ids(sortRows(rows, 'cost')).endsWith('edge') && ids(sortRows(rows, 'cost', true)).endsWith('edge') && ids(sortRows(rows, 'expiry', true)) === 'safe,edge,two,week,now,old,none', ids(sortRows(rows, 'expiry', true)));
+check('without any cost, units are measured', !analyze(stock.map((x) => ({ ...x, unitCost: null })), {}, today).hasCost);
 check('empty stock', analyze([], {}, today).rows.length === 0);
 check('sold-out products raise no alert', !getAlerts([p('gone', 0, { quantity: 0 })]).length);
 

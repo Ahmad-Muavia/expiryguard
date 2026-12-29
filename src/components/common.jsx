@@ -3,7 +3,7 @@ import { useEffect } from 'react';
 import { STATUS_LABELS } from '../utils/dateUtils.js';
 
 export function StatusBadge({ status }) {
-  return <span className={`badge badge-${status}`}>{STATUS_LABELS[status] || status}</span>;
+  return <span className={`badge state-${status}`}><i className="dot" />{STATUS_LABELS[status] || status}</span>;
 }
 
 export function Modal({ title, onClose, children, wide = false }) {
@@ -28,7 +28,7 @@ export function Modal({ title, onClose, children, wide = false }) {
   );
 }
 
-export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', danger = false, onConfirm, onCancel }) {
+export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', danger = false, busy = false, onConfirm, onCancel }) {
   return (
     <Modal title={title} onClose={onCancel}>
       <p>{message}</p>
@@ -36,7 +36,7 @@ export function ConfirmDialog({ title, message, confirmLabel = 'Confirm', danger
         <button className="btn btn-secondary" onClick={onCancel}>
           Cancel
         </button>
-        <button className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} onClick={onConfirm} autoFocus>
+        <button className={`btn ${danger ? 'btn-danger' : 'btn-primary'}`} onClick={onConfirm} disabled={busy} autoFocus>
           {confirmLabel}
         </button>
       </div>

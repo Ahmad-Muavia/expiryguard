@@ -177,7 +177,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
           />
           <div className="upload-row">
             <span className="muted">or read a saved photo of the product:</span>
-            {uploadButton('🖼️ Upload Image')}
+            {uploadButton('Upload Image')}
             <button className="btn btn-link btn-sm" onClick={manualEntry}>Enter details manually</button>
           </div>
           {uploadError && <div className="notice notice-error">{uploadError}</div>}
@@ -243,7 +243,7 @@ export default function Scan({ products = [], onSaved, navigate }) {
                 {image && <img src={image} alt="Scanned product" className="captured-img" />}
                 <div className="actions left">
                   <button className="btn btn-secondary btn-sm" onClick={backToCamera}>↺ Scan again</button>
-                  {image && <button className="btn btn-secondary btn-sm" onClick={() => setAdjusting(true)}>✂ Crop & read again</button>}
+                  {image && <button className="btn btn-secondary btn-sm" onClick={() => setAdjusting(true)}>Crop & read again</button>}
                   {image && <button className="btn btn-secondary btn-sm" onClick={async () => analyze(await rotate90(image), barcode)}>⟳ Rotate & read again</button>}
                 </div>
               </>

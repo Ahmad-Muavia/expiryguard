@@ -35,6 +35,19 @@ and how it was tested.
 - **Review notes / open questions:** 
 -->
 
+### 2026-12-29 – Dashboard redesigned as a working stock screen
+
+- **What:** the dashboard's numbers, day/week chart, category list and stock list now filter each
+  other. Added: drag across days, search, sorting, pages, a side panel per batch (shelf life, history,
+  stock movements), and removing several batches at once. All pages share a plainer style: dark header,
+  status dots instead of coloured pills, no emoji on buttons.
+- **Why:** requested: interactive, and looking like a real product instead of a template.
+- **Files:** `Dashboard.jsx`, new `ExpiryTimeline.jsx`, `StockPanel.jsx`, `StockForm.jsx` (also used by
+  `StockModal.jsx`), `inventoryAnalytics.js` (`analyze`, `timeline`, `sortRows`), `index.css`, small
+  text changes in the pages; unused `ProductCard.jsx` deleted.
+- **Tested:** parser, scan, storage, inventory and SQL Server suites, build, and a click-through in Edge
+  (filters, drag, keyboard, sale, removal, export, 390 px phone width) with browser storage.
+
 ### 2026-12-29 – Sample stock on the online demo
 
 - **What:** the website adds 60 sample batches (`DEMO-`) to the visitor's browser on the first visit.
