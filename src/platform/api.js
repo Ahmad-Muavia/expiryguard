@@ -26,6 +26,25 @@ export async function getSession() {
   }
 }
 
+// Every time the website is opened somebody has to log in; reloading the page does not count as opening.
+// The mark lives in sessionStorage, so it ends with the tab. localStorage tells the other tabs, because
+// all tabs share one session cookie and must not go on under somebody else's name.
+const TAB_MARK = 'eg_signed_in';
+export function markSignedIn() {
+  sessionStorage.setItem(TAB_MARK, '1');
+  localStorage.setItem(TAB_MARK, newRequestId());
+}
+export const markSignedOut = () => sessionStorage.removeItem(TAB_MARK);
+window.addEventListener('storage', (e) => { if (e.key === TAB_MARK && sessionStorage.getItem(TAB_MARK)) onSignedOut(); });
+
+/** The session when the website is opened. A session left over from an earlier visit is ended. */
+export async function openSession() {
+  const session = await getSession();
+  if (!session?.user || sessionStorage.getItem(TAB_MARK)) return session;
+  await request('POST', 'logout').catch(() => {});
+  return { ...session, user: null };
+}
+
 /** crypto.randomUUID is missing on plain http from another device. */
 const newRequestId = () => [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
 

@@ -83,7 +83,7 @@ export async function signup(db, input) {
     if (!store) throw new AppError(409, 'The store is not set up yet. Reload the page.');
     await lockStore(q, store.StoreId);
     if ((await q('SELECT 1 AS x FROM store.Users WHERE Username = ?', [username])).length) invalid({ username: 'This user name is taken.' });
-    const [open] = await q('SELECT COUNT(*) AS n FROM store.Users WHERE StoreId = ? AND IsActive = 0 AND MustChangePassword = 0 AND LastLoginAt IS NULL', [store.StoreId]);
+    const [open] = await q('SELECT COUNT(*) AS n FROM store.Users WHERE StoreId = ? AND IsActive = 0 AND MustChangePassword = 0 AND LastLoginAt IS NULL AND DeletedAt IS NULL', [store.StoreId]);
     if (Number(open.n) >= MAX_PENDING) throw new AppError(429, 'Too many accounts are waiting for approval. Please speak to management.');
     const [user] = await q('INSERT INTO store.Users (StoreId, Username, FullName, Phone, RoleCode, PasswordHash, IsActive) OUTPUT inserted.UserId VALUES (?, ?, ?, ?, ?, ?, 0)',
       [store.StoreId, username, fullName, phone, role, passwordHash]);
@@ -145,7 +145,7 @@ export async function updateProfile(db, ctx, input) {
   return { ok: true };
 }
 
-export const listUsers = async (db, ctx) => (await db.query(`${USER_SELECT} WHERE u.StoreId = ? ORDER BY u.IsActive DESC, u.FullName`, [ctx.storeId])).map(userFrom);
+export const listUsers = async (db, ctx) => (await db.query(`${USER_SELECT} WHERE u.StoreId = ? AND u.DeletedAt IS NULL ORDER BY u.IsActive DESC, u.FullName`, [ctx.storeId])).map(userFrom);
 
 export async function saveUser(db, ctx, id, input) {
   const role = oneOf(input.role, Object.keys(ROLES), 'Role');
@@ -162,7 +162,7 @@ export async function saveUser(db, ctx, id, input) {
       return { id: userId };
     }
     const userId = idOf(id, 'Employee');
-    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ?', [userId, ctx.storeId]);
+    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ? AND DeletedAt IS NULL', [userId, ctx.storeId]);
     if (!old) throw new AppError(404, 'Employee not found.');
     const isActive = input.isActive !== false;
     if (userId === ctx.userId && (!isActive || role !== old.RoleCode)) throw new AppError(409, 'You cannot deactivate yourself or change your own role.');
@@ -175,6 +175,26 @@ export async function saveUser(db, ctx, id, input) {
     if (!isActive || input.password || role !== old.RoleCode) await q('DELETE FROM store.Sessions WHERE UserId = ? AND UserId <> ?', [userId, ctx.userId]);
     await audit(q, ctx, 'user.edit', 'user', userId, `${fullName}: ${changes.filter(Boolean).join(', ') || 'details changed'}`);
     return { id: userId };
+  });
+}
+
+/** The account is gone for good and its user name is free again. Past records keep the person's name. */
+export async function deleteUser(db, ctx, id) {
+  const userId = idOf(id, 'Employee');
+  if (userId === ctx.userId) throw new AppError(409, 'You cannot delete your own account.');
+  const unusable = await hashPassword(randomBytes(32).toString('hex'));
+  return db.transaction(async (q) => {
+    await lockStore(q, ctx.storeId);
+    // Two managers deleting each other at the same moment would leave a store without management.
+    if (!(await q('SELECT 1 AS x FROM store.Users WHERE UserId = ? AND IsActive = 1', [ctx.userId])).length) throw new AppError(401, 'Please sign in.');
+    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ? AND DeletedAt IS NULL', [userId, ctx.storeId]);
+    if (!old) throw new AppError(404, 'Employee not found.');
+    await q('DELETE FROM store.Sessions WHERE UserId = ?', [userId]);
+    await q("UPDATE store.Tasks SET AssignedTo = NULL WHERE AssignedTo = ? AND Status IN ('PENDING', 'AWAITING_APPROVAL', 'APPROVED', 'IN_PROGRESS')", [userId]);
+    // Nobody can choose a user name with a colon, so this one never collides.
+    await q("UPDATE store.Users SET IsActive = 0, DeletedAt = ?, Username = ?, Phone = '', PasswordHash = ? WHERE UserId = ?", [stamp(ctx.now), `deleted:${userId}`, unusable, userId]);
+    await audit(q, ctx, 'user.delete', 'user', userId, `${old.FullName} (${old.Username}) deleted`);
+    return { ok: true };
   });
 }
 

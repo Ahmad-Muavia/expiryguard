@@ -77,7 +77,7 @@ A rejected suggestion, or a percentage management changed, is not asked again un
 
 ## 5. Database
 
-Everything is in the schema `store` ([001_platform.sql](../database/migrations/001_platform.sql)). The server runs new files of `database/migrations` once and notes them in `store.SchemaVersions`. The earlier tables `dbo.Products` and `dbo.StockActions` are never changed.
+Everything is in the schema `store` ([database/migrations](../database/migrations)). The server runs new files of `database/migrations` once and notes them in `store.SchemaVersions`. The earlier tables `dbo.Products` and `dbo.StockActions` are never changed.
 
 | Tables | Content |
 |---|---|
@@ -108,7 +108,7 @@ JSON under `/api`. All addresses need a session except `session`, `login`, `sign
 |---|---|
 | `GET session`, `POST login, signup, setup, logout, password`, `PUT profile` | sign-in and own account |
 | `GET pulse, lists, settings`, `PUT settings` | change number, choices for forms, settings |
-| `users`, `products`, `suppliers` (`GET`, `POST`, `PUT /:id`), `POST products/import`, `products/:id/image` | master data |
+| `users`, `products`, `suppliers` (`GET`, `POST`, `PUT /:id`), `DELETE users/:id`, `POST products/import`, `products/:id/image` | master data |
 | `GET lookup?code=` | product of a barcode or carton barcode |
 | `GET batches`, `batches/:id`, `PUT batches/:id`, `POST batches/:id/move`, `/shelf`, `POST receipts` | stock |
 | `GET, POST sales`, `POST sales/import`, `sales/:id/return` | sales |
@@ -127,7 +127,8 @@ A till can use `POST sales/import` with `{ rows: [{ code, quantity, unitPrice, s
 
 - Passwords: scrypt with salt, at least 8 characters; locked for a while after repeated wrong ones; first passwords must be changed.
 - Sign-up: the first page (`#/signup`) lets a new employee ask for an *Inventory Operator* or *Shelf Staff* account. It cannot be used until management ticks *Active: may sign in* under *Employees*; management is notified. At most 50 requests wait at a time.
-- Sessions: random token in an HttpOnly, SameSite=Strict cookie, 12 hours; the database holds only its hash.
+- Sessions: random token in an HttpOnly, SameSite=Strict cookie, 12 hours; the database holds only its hash. Opening the website in a new tab ends the earlier session, so everybody logs in each time; reloading the page does not.
+- Only management can add, change or delete employees. Deleting removes the sign-in and frees the user name; the row stays (`DeletedAt`), so that history keeps the name.
 - All values go to SQL Server as parameters. Every query is limited to the employee's store.
 - Pictures: only real JPEG, PNG or WebP files up to a fixed size.
 - SQL Server is used with the Windows login of whoever starts the server, so there is no database password. `.env.local` is not in Git, and nothing from it reaches the browser.

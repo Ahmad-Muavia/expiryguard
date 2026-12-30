@@ -27,6 +27,7 @@ const ROUTES = [
   ['GET', 'users', 'users.manage', ({ db, ctx }) => auth.listUsers(db, ctx)],
   ['POST', 'users', 'users.manage', ({ db, ctx, body }) => auth.saveUser(db, ctx, null, body)],
   ['PUT', 'users/:id', 'users.manage', ({ db, ctx, id, body }) => auth.saveUser(db, ctx, id, body)],
+  ['DELETE', 'users/:id', 'users.manage', ({ db, ctx, id }) => auth.deleteUser(db, ctx, id)],
 
   ['GET', 'products', null, ({ db, ctx }) => catalog.listProducts(db, ctx)],
   ['POST', 'products', 'product.edit', ({ db, ctx, body }) => catalog.saveProduct(db, ctx, null, body)],

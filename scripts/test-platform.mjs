@@ -334,6 +334,19 @@ const PARTS = {
     await manager('PUT', `users/${waiting.id}`, { ...waiting, isActive: false });
     check('deactivated later: no longer shown as waiting', (await manager('GET', 'users')).data.find((u) => u.username === 'sana').pending === false);
 
+    console.log('Deleting an employee');
+    check('only management may delete or add employees', (await Promise.all([operator, shelf].flatMap((who) => [who('DELETE', `users/${waiting.id}`, {}), who('POST', 'users', { ...form, username: 'other' })]))).every((x) => x.status === 403));
+    check('a guest may not delete', (await guest('DELETE', `users/${waiting.id}`, {})).status === 401);
+    check('management cannot delete itself', (await manager('DELETE', 'users/1', {})).status === 409);
+    await manager('PUT', `users/${waiting.id}`, { ...waiting, isActive: true });
+    await applicant('POST', 'login', { username: 'sana', password: PASSWORD });
+    const working = (await applicant('GET', 'batches')).status;
+    const gone = await manager('DELETE', `users/${waiting.id}`, {});
+    check('deleted: signed out at once, no sign-in, not in the list', working === 200 && gone.status === 200 && (await applicant('GET', 'batches')).status === 401 && (await applicant('POST', 'login', { username: 'sana', password: PASSWORD })).status === 401 && !(await manager('GET', 'users')).data.some((u) => u.id === waiting.id), gone);
+    check('the history keeps the name', (await manager('GET', 'activity')).data.some((a) => JSON.stringify(a).includes('Sana Applicant')));
+    check('a deleted employee cannot be edited or deleted again', (await manager('PUT', `users/${waiting.id}`, { ...waiting, isActive: true })).status === 404 && (await manager('DELETE', `users/${waiting.id}`, {})).status === 404);
+    check('the user name is free again', (await manager('POST', 'users', { ...form })).status === 200);
+
     console.log('Roles');
     const { batchId, productId } = (await operator('POST', 'receipts', delivery())).data;
     const deny = async (who, list) => (await Promise.all(list.map(([m, p, b]) => who(m, p, m === 'GET' ? undefined : b || {})))).map((r) => r.status);
@@ -381,7 +394,7 @@ const PARTS = {
     const rival = client();
     await rival('POST', 'login', { username: 'rival', password: PASSWORD });
     check('sees none of our stock, products or people', (await rival('GET', 'batches')).data.length === 0 && (await rival('GET', 'products')).data.length === 0 && (await rival('GET', 'users')).data.length === 1);
-    check('cannot open or change our records', (await rival('GET', `batches/${batchId}`)).status === 404 && (await rival('PUT', `products/${productId}`, { name: 'Mine' })).status === 404 && (await rival('GET', `products/${productId}/image`)).status === 404 && (await rival('PUT', 'users/1', { fullName: 'x', role: 'SHELF' })).status === 404);
+    check('cannot open or change our records', (await rival('GET', `batches/${batchId}`)).status === 404 && (await rival('DELETE', `users/${newId}`, {})).status === 404 && (await rival('PUT', `products/${productId}`, { name: 'Mine' })).status === 404 && (await rival('GET', `products/${productId}/image`)).status === 404 && (await rival('PUT', 'users/1', { fullName: 'x', role: 'SHELF' })).status === 404);
 
     console.log('Settings');
     const settings = (await manager('GET', 'settings')).data;

@@ -1,6 +1,6 @@
 // The platform: sign-in, navigation by role, and the pages.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { getSession, request, usePulse, whenSignedOut } from './api.js';
+import { getSession, markSignedIn, markSignedOut, request, usePulse, whenSignedOut } from './api.js';
 import { can } from '../../shared/platform.js';
 import { Session } from './ui.jsx';
 import SignIn, { FirstPassword } from './pages/SignIn.jsx';
@@ -63,7 +63,7 @@ export default function PlatformApp({ initial }) {
   useEffect(() => {
     const onHash = () => { setRoute(readHash()); setMenuOpen(false); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', onHash);
-    whenSignedOut(() => setSession((s) => (s.user ? { ...s, user: null, ended: true } : s)));
+    whenSignedOut(() => { markSignedOut(); setSession((s) => (s.user ? { ...s, user: null, ended: true } : s)); });
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   const unread = usePulse(!!user && !user.mustChangePassword);
@@ -71,11 +71,12 @@ export default function PlatformApp({ initial }) {
   const reloadSession = useCallback(async () => { const s = await getSession(); if (s) setSession(s); }, []);
   const value = useMemo(() => ({ user, navigate, reloadSession }), [user, navigate, reloadSession]);
 
-  if (!user) return <SignIn session={session} page={isAuthPage ? route.page : route.page === 'home' && !session.ended ? 'signup' : 'login'} navigate={navigate} onSignedIn={(u) => { setSession({ ...session, user: u, ended: false, needsSetup: false }); window.location.hash = '/'; }} />;
+  if (!user) return <SignIn session={session} page={isAuthPage ? route.page : route.page === 'home' && !session.ended ? 'signup' : 'login'} navigate={navigate} onSignedIn={(u) => { markSignedIn(); setSession({ ...session, user: u, ended: false, needsSetup: false }); window.location.hash = '/'; }} />;
   if (user.mustChangePassword) return <FirstPassword user={user} onDone={reloadSession} />;
 
   const signOut = async () => {
     await request('POST', 'logout').catch(() => {});
+    markSignedOut();
     navigate('login');
     setSession({ ...session, user: null, ended: false });
     reloadSession();
