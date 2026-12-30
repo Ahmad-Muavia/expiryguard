@@ -188,6 +188,39 @@ await test('transaction commits + rollback', async () => {
   ok(after2 === after, `rollback kept count at ${after}`);
 });
 
+// The services on Postgres, as on the live site
+import { batchDetails, listBatches, operatorSummary } from '../server/services/reports.js';
+import { listSales, receive, sell, transfer } from '../server/services/stock.js';
+import { listTasks } from '../server/services/tasks.js';
+import { runEngine } from '../server/services/engine.js';
+import { oldTableRecords } from '../server/services/migrate.js';
+await test('delivery: dates, cartons and cost come back under the names the app reads', async () => {
+  const ctx = { storeId: 1, userId: 1, role: 'OPERATOR', now: new Date() };
+  const { batchId } = await receive(db, ctx, { product: { name: 'Yogurt', category: 'Dairy' }, quantity: 48, cartons: 4, unitsPerCarton: 12, unitCost: 10, unitPrice: 12, mfgDate: '2026-12-01', expiryDate: '2027-03-01' });
+  const batch = (await listBatches(db, ctx)).find((b) => b.id === batchId);
+  eq(batch.mfgDate, '2026-12-01', 'manufacturing date in the list');
+  eq((await batchDetails(db, ctx, batchId)).batch.mfgDate, '2026-12-01', 'manufacturing date of the batch');
+  const row = (await operatorSummary(db, ctx)).receipts.find((r) => r.batchId === batchId);
+  ok(row && row.expiryDate === '2027-03-01' && row.unitsPerCarton === 12 && Number(row.unitCost) === 10, 'delivery row: ' + JSON.stringify(row));
+});
+await test('the expiry check creates tasks, and sales can be recorded and listed', async () => {
+  const ctx = { storeId: 1, userId: 1, role: 'SHELF', now: new Date() };
+  await runEngine(db, 1);
+  const batch = (await listBatches(db, ctx)).find((b) => b.productName === 'Yogurt');
+  ok((await listTasks(db, ctx)).some((t) => t.batchId === batch.id && t.action === 'PLACE'), 'placement task');
+  await transfer(db, ctx, batch.id, { type: 'TO_SHELF', quantity: 20 });
+  await sell(db, ctx, { items: [{ productId: batch.productId, quantity: 3 }] });
+  const [sale] = await listSales(db, ctx);
+  ok(sale.quantity === 3 && sale.unitPrice === 12, 'sale: ' + JSON.stringify(sale));
+});
+await test('numbers are numbers, yes/no is true or false', async () => {
+  const [r] = await db.query('SELECT COUNT(*) AS Total, SUM(UnitCost) AS Cost, MIN(IsDemo) AS Demo FROM store.Batches b JOIN store.Stores s ON s.StoreId = b.StoreId WHERE s.IsDemo = ?', [false]);
+  ok(typeof r.Total === 'number' && typeof r.Cost === 'number' && r.Demo === false, JSON.stringify(r));
+});
+await test('without records of the earlier version there is nothing to copy', async () => {
+  eq((await oldTableRecords(db)).length, 0, 'old records');
+});
+
 await db.close();
 
 console.log(`\n${pass} passed, ${fail} failed.`);

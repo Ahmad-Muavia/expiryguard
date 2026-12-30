@@ -9,8 +9,8 @@ const monthOr = (date, monthOnly) => (date ? (monthOnly ? date.slice(0, 7) : dat
 
 /** Products of the version that kept one table, dbo.Products. */
 export async function oldTableRecords(db) {
-  const [t] = await db.query("SELECT CASE WHEN COL_LENGTH(N'dbo.Products', N'UnitsPerCarton') IS NULL OR COL_LENGTH(N'dbo.Products', N'BestBeforeDate') IS NULL THEN 0 ELSE 1 END AS Found");
-  if (!t.Found) return [];
+  const [t] = await db.query("SELECT COUNT(*) AS Found FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = 'Products' AND COLUMN_NAME IN ('UnitsPerCarton', 'BestBeforeDate')");
+  if (Number(t.Found) < 2) return [];
   const rows = await db.query(`SELECT ProductId, ProductName, Quantity, ${dateText('MfgDate')} AS Mfg, ${dateText('ExpiryDate')} AS Expiry, ${dateText('BestBeforeDate')} AS BestBefore, MfgMonthOnly, ExpiryMonthOnly, BestBeforeMonthOnly,
     ${dateText('ScannedAt')} AS Scanned, OcrText, Barcode, BatchNo, Category, UnitCost, CartonBarcode, UnitsPerCarton FROM dbo.Products ORDER BY ProductId`);
   return rows.map((r) => ({
