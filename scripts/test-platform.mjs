@@ -315,6 +315,33 @@ const PARTS = {
     check('five wrong passwords lock the account for a while', (await newbie('POST', 'login', { username: 'newbie', password: 'another-one-2' })).status === 429);
     check('managers cannot lock themselves out', (await manager('PUT', 'users/1', { fullName: 'Mona', role: 'SHELF' })).status === 409);
 
+    console.log('Signing up');
+    const applicant = client();
+    const form = { fullName: 'Sana Applicant', username: 'sana', role: 'SHELF', password: PASSWORD };
+    check('a role that does not exist is refused', (await applicant('POST', 'signup', { ...form, role: 'OWNER' })).status === 400);
+    check('a taken user name is refused', (await applicant('POST', 'signup', { ...form, username: 'mona' })).data.fields?.username);
+    check('a short password is refused', (await applicant('POST', 'signup', { ...form, password: 'short' })).status === 400);
+    const joined = await applicant('POST', 'signup', { ...form, storeId: 99 });
+    check('signed up and signed in at once, in this store', joined.status === 200 && joined.data.user.role === 'SHELF' && joined.data.user.storeId === 1 && (await applicant('GET', 'batches')).status === 200, joined);
+    check('the chosen role counts: shelf staff see no employees', (await applicant('GET', 'users')).status === 403);
+    check('logging in again works', (await applicant('POST', 'login', { username: 'sana', password: PASSWORD })).status === 200);
+    check('management is notified', (await manager('GET', 'notifications')).data.some((n) => n.kind === 'ACCOUNT' && n.link === 'staff'));
+    const admin = client();
+    const second = await admin('POST', 'signup', { fullName: 'Second Admin', username: 'adminadmin', role: 'MANAGEMENT', password: 'adminadmin' });
+    check('sign-up as management; the password may equal the user name', second.status === 200 && (await admin('GET', 'users')).status === 200, second);
+    const sana = (await manager('GET', 'users')).data.find((u) => u.username === 'sana');
+
+    console.log('Deleting an employee');
+    check('only management may delete or add employees', (await Promise.all([operator, shelf].flatMap((who) => [who('DELETE', `users/${sana.id}`, {}), who('POST', 'users', { ...form, username: 'other' })]))).every((x) => x.status === 403));
+    check('a guest may not delete', (await guest('DELETE', `users/${sana.id}`, {})).status === 401);
+    check('management cannot delete itself', (await manager('DELETE', 'users/1', {})).status === 409);
+    const working = (await applicant('GET', 'batches')).status;
+    const gone = await manager('DELETE', `users/${sana.id}`, {});
+    check('deleted: signed out at once, no sign-in, not in the list', working === 200 && gone.status === 200 && (await applicant('GET', 'batches')).status === 401 && (await applicant('POST', 'login', { username: 'sana', password: PASSWORD })).status === 401 && !(await manager('GET', 'users')).data.some((u) => u.id === sana.id), gone);
+    check('the history keeps the name', (await manager('GET', 'activity')).data.some((a) => JSON.stringify(a).includes('Sana Applicant')));
+    check('a deleted employee cannot be edited or deleted again', (await manager('PUT', `users/${sana.id}`, { ...sana, isActive: true })).status === 404 && (await manager('DELETE', `users/${sana.id}`, {})).status === 404);
+    check('the user name is free again', (await manager('POST', 'users', { ...form })).status === 200);
+
     console.log('Roles');
     const { batchId, productId } = (await operator('POST', 'receipts', delivery())).data;
     const deny = async (who, list) => (await Promise.all(list.map(([m, p, b]) => who(m, p, m === 'GET' ? undefined : b || {})))).map((r) => r.status);
@@ -362,7 +389,7 @@ const PARTS = {
     const rival = client();
     await rival('POST', 'login', { username: 'rival', password: PASSWORD });
     check('sees none of our stock, products or people', (await rival('GET', 'batches')).data.length === 0 && (await rival('GET', 'products')).data.length === 0 && (await rival('GET', 'users')).data.length === 1);
-    check('cannot open or change our records', (await rival('GET', `batches/${batchId}`)).status === 404 && (await rival('PUT', `products/${productId}`, { name: 'Mine' })).status === 404 && (await rival('GET', `products/${productId}/image`)).status === 404 && (await rival('PUT', 'users/1', { fullName: 'x', role: 'SHELF' })).status === 404);
+    check('cannot open or change our records', (await rival('GET', `batches/${batchId}`)).status === 404 && (await rival('DELETE', `users/${newId}`, {})).status === 404 && (await rival('PUT', `products/${productId}`, { name: 'Mine' })).status === 404 && (await rival('GET', `products/${productId}/image`)).status === 404 && (await rival('PUT', 'users/1', { fullName: 'x', role: 'SHELF' })).status === 404);
 
     console.log('Settings');
     const settings = (await manager('GET', 'settings')).data;

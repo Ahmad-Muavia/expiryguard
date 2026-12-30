@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ROLES } from '../../../shared/platform.js';
 import { request } from '../api.js';
 import { ErrorNote, Field } from '../ui.jsx';
 
@@ -46,6 +47,27 @@ function Setup({ onSignedIn }) {
   );
 }
 
+const PASSWORDS_DIFFER = 'The two passwords are different.';
+
+function SignUp({ onSignedIn }) {
+  const f = useForm({ fullName: '', username: '', phone: '', role: 'OPERATOR', password: '', again: '' }, async ({ again, ...v }) => {
+    if (v.password !== again) throw Object.assign(new Error(PASSWORDS_DIFFER), { fields: { again: PASSWORDS_DIFFER } });
+    onSignedIn((await request('POST', 'signup', v)).user);
+  });
+  return (
+    <form className="product-form" onSubmit={f.submit}>
+      <Field label="Your name" id="auth-fullName"><input type="text" maxLength={80} required autoFocus autoComplete="name" {...f.input('fullName')} /></Field>
+      <Field label="User name" id="auth-username" error={f.error?.fields.username} hint="You sign in with it. It cannot be changed later."><input type="text" maxLength={40} required autoComplete="username" autoCapitalize="none" {...f.input('username')} /></Field>
+      <Field label="Phone" id="auth-phone" optional><input type="text" inputMode="tel" maxLength={40} autoComplete="tel" {...f.input('phone')} /></Field>
+      <Field label="Role" id="auth-role"><select {...f.input('role')}>{Object.entries(ROLES).map(([key, name]) => <option key={key} value={key}>{key === 'MANAGEMENT' ? `${name} (admin)` : name}</option>)}</select></Field>
+      <Field label="Password" id="auth-password" error={f.error?.fields.password} hint="At least 8 characters."><input type="password" required autoComplete="new-password" {...f.input('password')} /></Field>
+      <Field label="Password again" id="auth-again" error={f.error?.fields.again}><input type="password" required autoComplete="new-password" {...f.input('again')} /></Field>
+      <ErrorNote error={f.formError} />
+      <button className="btn btn-primary" disabled={f.busy}>{f.busy ? 'Creating…' : 'Create account'}</button>
+    </form>
+  );
+}
+
 const DEMO = [['operator', 'Inventory Operator'], ['shelf', 'Shelf Staff'], ['manager', 'Management']];
 
 function Login({ demo, onSignedIn }) {
@@ -61,19 +83,33 @@ function Login({ demo, onSignedIn }) {
       <Field label="User name" id="auth-username"><input type="text" required autoFocus autoComplete="username" autoCapitalize="none" {...f.input('username')} /></Field>
       <Field label="Password" id="auth-password"><input type="password" required autoComplete="current-password" {...f.input('password')} /></Field>
       <ErrorNote error={f.formError} />
-      <button className="btn btn-primary" disabled={f.busy}>{f.busy ? 'Signing in…' : 'Sign in'}</button>
+      <button className="btn btn-primary" disabled={f.busy}>{f.busy ? 'Logging in…' : 'Log in'}</button>
     </form>
   );
 }
 
-export default function SignIn({ session, onSignedIn }) {
+/** The two pages for visitors: #/signup (the first page of the website) and #/login. */
+export default function SignIn({ session, page, navigate, onSignedIn }) {
   const [demo, setDemo] = useState(false);
   if (session.problem) return <AuthCard title="Not available" note={session.problem}><button className="btn btn-primary" onClick={() => window.location.reload()}>Try again</button></AuthCard>;
-  const setup = session.needsSetup && !demo;
+  const go = (to) => { setDemo(false); navigate(to); };
+  const demoLink = session.hasDemo && !demo && <button type="button" className="btn btn-link" onClick={() => { setDemo(true); navigate('login'); }}>Try the demo store</button>;
+
+  if (page === 'signup') {
+    const setup = session.needsSetup;
+    return (
+      <AuthCard title={setup ? 'Set up your store' : 'Create your account'} note={setup ? 'This creates the store and your management account. The other employees can sign up afterwards.' : null}>
+        {setup ? <Setup onSignedIn={onSignedIn} /> : <SignUp onSignedIn={onSignedIn} />}
+        <p className="auth-switch">Already have an account? <button type="button" className="btn btn-link" onClick={() => go('login')}>Log in</button></p>
+        {demoLink}
+      </AuthCard>
+    );
+  }
   return (
-    <AuthCard title={demo ? 'Demo store' : setup ? 'Set up your store' : 'Sign in'} note={setup ? 'This creates the store and your management account. You add the other employees afterwards.' : session.ended ? 'You were signed out. Please sign in again.' : null}>
-      {setup ? <Setup onSignedIn={onSignedIn} /> : <Login key={String(demo)} demo={demo} onSignedIn={onSignedIn} />}
-      {session.hasDemo && <button type="button" className="btn btn-link auth-switch" onClick={() => setDemo(!demo)}>{demo ? 'Back to my store' : 'Try the demo store'}</button>}
+    <AuthCard title={demo ? 'Demo store' : 'Log in'} note={session.ended && !demo ? 'You were signed out. Please log in again.' : null}>
+      <Login key={String(demo)} demo={demo} onSignedIn={onSignedIn} />
+      <p className="auth-switch">First time here? <button type="button" className="btn btn-link" onClick={() => go('signup')}>Create an account</button></p>
+      {demo ? <button type="button" className="btn btn-link" onClick={() => go('login')}>Back to my store</button> : demoLink}
     </AuthCard>
   );
 }

@@ -2,6 +2,7 @@
 // migration, and exercises the T-SQL → Postgres translator against the real query shapes used in
 // server/services/. No network, no system install. Run: node scripts/test-db-pg.mjs
 import { createPgDb, translate, bindParams } from '../server/db-pg.js';
+import { deleteUser, listUsers, login, saveUser, signup } from '../server/services/auth.js';
 
 let pass = 0, fail = 0;
 function test(name, fn) {
@@ -175,6 +176,23 @@ await test('full setup flow (lockStore + inserts + audit) end-to-end', async () 
       [s.StoreId, u.UserId, 'store.setup', 'store', s.StoreId, 'set up', '2026-12-30T08:00:00']);
     ok(u.UserId > 0, 'full setup OK: user ' + u.UserId);
   });
+});
+await test('signup → login → deactivated → deleted', async () => {
+  const account = { username: 'sana', password: 'long-enough-1' };
+  ok((await signup(db, { ...account, fullName: 'Sana', role: 'MANAGEMENT' })).token, 'signed in at once');
+  ok((await login(db, account)).token, 'login');
+  const ctx = { storeId: 1, userId: 1, now: new Date() };
+  const user = (await listUsers(db, ctx)).find((u) => u.username === 'sana');
+  await saveUser(db, ctx, user.id, { ...user, isActive: false });
+  const off = (await listUsers(db, ctx)).find((u) => u.id === user.id);
+  await saveUser(db, ctx, user.id, { ...off, phone: '123' });
+  ok((await listUsers(db, ctx)).find((u) => u.id === user.id).isActive === false, 'saving without the tick does not activate');
+  await deleteUser(db, ctx, user.id);
+  ok(!(await listUsers(db, ctx)).some((u) => u.id === user.id), 'deleted: not in the list');
+  let gone;
+  try { await login(db, account); } catch (e) { gone = e; }
+  ok(gone?.status === 401, 'deleted: no login');
+  await signup(db, { ...account, fullName: 'Sana Two', role: 'SHELF' });
 });
 await test('transaction commits + rollback', async () => {
   const before = (await db.query('SELECT COUNT(*) AS n FROM store.Categories')).map((r) => Number(r.n))[0];

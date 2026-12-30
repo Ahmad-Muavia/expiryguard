@@ -132,7 +132,7 @@ a.bar-row:hover { background: var(--gray-light); }
 .auth-brand { color: #fff; font-size: 1.3rem; font-weight: 600; margin-bottom: 1.2rem; }
 .auth-card { width: 100%; max-width: 400px; margin: 0; }
 .auth-card .btn-primary { justify-content: center; padding: 0.6rem; }
-.auth-switch { margin-top: 0.9rem; }
+.auth-switch { margin: 0.9rem 0 0; }
 .demo-users { display: flex; flex-wrap: wrap; gap: 0.4rem; }
 
 @media (max-width: 1000px) {

@@ -27,6 +27,7 @@ const ROUTES = [
   ['GET', 'users', 'users.manage', ({ db, ctx }) => auth.listUsers(db, ctx)],
   ['POST', 'users', 'users.manage', ({ db, ctx, body }) => auth.saveUser(db, ctx, null, body)],
   ['PUT', 'users/:id', 'users.manage', ({ db, ctx, id, body }) => auth.saveUser(db, ctx, id, body)],
+  ['DELETE', 'users/:id', 'users.manage', ({ db, ctx, id }) => auth.deleteUser(db, ctx, id)],
 
   ['GET', 'products', null, ({ db, ctx }) => catalog.listProducts(db, ctx)],
   ['POST', 'products', 'product.edit', ({ db, ctx, body }) => catalog.saveProduct(db, ctx, null, body)],
@@ -149,7 +150,7 @@ export function createApi({ databases, lan = false }) {
       const user = store ? await auth.userOfToken(databases[store], token) : null;
       return { platform: true, user: user && publicUser(user, store), needsSetup: await auth.needsSetup(databases.live), hasDemo: !!databases.demo && !(await auth.needsSetup(databases.demo).catch(() => true)) };
     }
-    if (req.method === 'POST' && (path === 'login' || path === 'setup')) {
+    if (req.method === 'POST' && ['login', 'setup', 'signup'].includes(path)) {
       const body = await readJson(req);
       const where = path === 'login' && body.demo ? 'demo' : 'live';
       if (!databases[where]) throw new AppError(404, 'The demo store does not exist yet. Run: npm run demo:reset');
@@ -157,7 +158,7 @@ export function createApi({ databases, lan = false }) {
       // the first visitor sets up the store — same self-gating as before: once any user exists,
       // auth.setup refuses, so the window is just the minutes between deploy and first-run.
       if (path === 'setup' && !lan && !LOCAL.has(req.socket.remoteAddress)) throw new AppError(403, 'Set up the store on the computer it runs on.');
-      const session = await (path === 'setup' ? auth.setup : auth.login)(databases[where], body);
+      const session = await auth[path](databases[where], body);
       setCookie(req, res, `${where}.${session.token}`, session.maxAge);
       return { user: publicUser(session.user, where) };
     }

@@ -1,6 +1,6 @@
 import React, { lazy, Suspense } from 'react';
 import ReactDOM from 'react-dom/client';
-import { getSession } from './platform/api.js';
+import { openSession } from './platform/api.js';
 import { removeOldSamples } from './services/storageService.js';
 import './index.css';
 
@@ -9,7 +9,7 @@ import './index.css';
 const Platform = lazy(() => import('./platform/PlatformApp.jsx'));
 const BrowserOnly = lazy(() => import('./App.jsx'));
 
-getSession().then((session) => {
+openSession().then((session) => {
   if (!session) removeOldSamples();
   ReactDOM.createRoot(document.getElementById('root')).render(
     <React.StrictMode>
