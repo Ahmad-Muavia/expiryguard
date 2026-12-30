@@ -77,13 +77,16 @@ story.append(Paragraph("ExpiryGuard \u2014 Cloud Deployment", title))
 story.append(Spacer(1, 3 * mm))
 story.append(Paragraph("Supabase (PostgreSQL) + Render, free tier, no card required", subtitle))
 story.append(Spacer(1, 2 * mm))
-story.append(Paragraph("Design brief and changelog of the PostgreSQL port", subtitle))
-story.append(Spacer(1, 70 * mm))
+story.append(Paragraph("Design brief, changelog and live-deploy record of the PostgreSQL port", subtitle))
+story.append(Spacer(1, 2 * mm))
+story.append(Paragraph("Live at <b>https://expiryguard-m1jq.onrender.com</b>", subtitle))
+story.append(Spacer(1, 60 * mm))
 story.append(Paragraph(
     "This document records the work done in this session: why we picked Supabase + Render, how the "
-    "codebase was changed to let the existing T-SQL queries run against PostgreSQL unchanged, and "
-    "which files were added or edited. It is written so a developer who did not sit at the keyboard "
-    "can take the branch to the next merge.",
+    "codebase was changed to let the existing T-SQL queries run against PostgreSQL unchanged, which "
+    "files were added or edited, and what was fixed after the first live deploy. The service is now "
+    "running on Render, backed by a Supabase PostgreSQL 17 database in eu-west-1, and has been "
+    "exercised through first-time store setup.",
     body))
 story.append(PageBreak())
 
@@ -100,10 +103,19 @@ story += bullets([
     "<b>Local SSMS must keep working</b>: the project still runs on the developer's laptop with the Windows-Auth driver.",
 ])
 story.append(Paragraph(
-    "The path chosen is <b>Supabase</b> (free PostgreSQL, 500&nbsp;MB, card-free sign-up) for the "
+    "The path chosen is <b>Supabase</b> (free PostgreSQL 17, 500&nbsp;MB, card-free sign-up) for the "
     "cloud database and <b>Render.com</b> (free Node web service, card-free) for the host. The "
     "schema and every query stay written in T-SQL for the laptop; a translator inside the Postgres "
-    "driver rewrites the text at runtime, so no service code changes between the two environments.",
+    "driver rewrites the text at runtime, so no service code changes between the two environments. "
+    "The live project is Supabase <font face='Mono'>kcqendxtrymxbznfznse</font> in region "
+    "<font face='Mono'>eu-west-1</font>, reached by the Render service through the transaction "
+    "pooler at <font face='Mono'>aws-0-eu-west-1.pooler.supabase.com:6543</font>.",
+    body))
+story.append(Paragraph(
+    "<b>ISP note.</b> From the developer's home network, outbound TCP to ports 5432 and 6543 is "
+    "blocked. That means direct connections to Supabase time out on the laptop, but they work "
+    "from Render's datacenter, which is where the service actually talks to Supabase. The laptop "
+    "still runs the full test suite against pglite, with no network required.",
     body))
 
 # --- 2. Architecture ---
@@ -151,9 +163,17 @@ files_added = [
      "Earlier Azure SQL adapter (mssql driver). Kept in place for anyone who still has a SQL Server "
      "subscription; it is not used by the Supabase path."),
     ("<font face='Mono'>scripts/test-db-pg.mjs</font>",
-     "Smoke test: 13 translator unit tests plus 10 live queries running against pglite \u2014 the "
-     "migration, an end-to-end create (store, user, product, batch), the BatchesOn function, the "
-     "append-only trigger, a multi-statement DELETE, a report query, the supplier list with STRING_AGG."),
+     "Smoke test: 13 translator unit tests plus 13 live queries running against pglite \u2014 26 in "
+     "total. Covers the migration, an end-to-end create (store, user, product, batch), the BatchesOn "
+     "function, the append-only trigger, a multi-statement DELETE, a report query, the supplier list "
+     "with STRING_AGG, <font face='Mono'>sp_getapplock</font> translated to "
+     "<font face='Mono'>pg_advisory_xact_lock</font>, <font face='Mono'>OPENJSON</font> "
+     "translated to <font face='Mono'>jsonb_array_elements_text</font>, and the full "
+     "<i>setup</i> flow (lockStore + inserts + audit)."),
+    ("<font face='Mono'>scripts/test-supabase.mjs</font>",
+     "One-off sanity check that connects to the real Supabase pooler with the DATABASE_URL in "
+     "<font face='Mono'>.env.local</font>. Times out on the developer's laptop because the ISP "
+     "blocks the pooler ports; passes from Render."),
     ("<font face='Mono'>render.yaml</font>",
      "Render blueprint. One web service, free plan, Node 20, build + start commands; one secret "
      "env var <font face='Mono'>DATABASE_URL</font>. Blueprint is picked up by Render's \u201cNew Blueprint\u201d flow."),
@@ -170,12 +190,22 @@ files_edited = [
      "re-exported here, so the services keep importing it from db.js."),
     ("<font face='Mono'>server/platform.js</font>",
      "Detects <font face='Mono'>DATABASE_URL</font> and passes it through as a "
-     "<font face='Mono'>connectionString</font>. On Postgres the demo database is opt-in via "
+     "<font face='Mono'>connectionString</font>. On cloud (either Postgres or "
+     "<font face='Mono'>SQLSERVER_USER</font>) the LAN gate is forced on so the API stops refusing "
+     "non-local clients. On Postgres the demo database is opt-in via "
      "<font face='Mono'>DEMO_DATABASE_URL</font> (Supabase gives one DB per project)."),
+    ("<font face='Mono'>server/api.js</font>",
+     "The setup endpoint check now lets non-local clients through when the LAN gate is on, so "
+     "first-time store setup works from a browser hitting the public Render URL."),
     ("<font face='Mono'>server/index.js</font>",
      "Startup check now accepts either <font face='Mono'>DATABASE_URL</font> or "
      "<font face='Mono'>SQLSERVER_HOST</font>. In cloud mode (either Postgres or Azure SQL) the "
      "HTTP server binds to <font face='Mono'>0.0.0.0</font> instead of 127.0.0.1."),
+    ("<font face='Mono'>README.md, docs/PLATFORM.md, docs/viva/guide.html, "
+     "src/main.jsx, src/platform/api.js, src/services/storageService.js</font>",
+     "Vercel mentions removed and replaced with Render + Supabase. The live URL "
+     "<font face='Mono'>https://expiryguard-m1jq.onrender.com</font> is quoted everywhere, and the "
+     "viva Q&amp;A now describes the translator architecture."),
     ("<font face='Mono'>.env.example</font>",
      "Cloud sections (Supabase and Azure SQL) added below the local one. The file still works as "
      "the laptop's starter .env.local."),
@@ -232,6 +262,11 @@ rules = [
     ("Identifiers",    "<font face='Mono'>store.Stores.StoreId</font>",
                        "<font face='Mono'>store.\"Stores\".\"StoreId\"</font> (case kept)"),
     ("Identifiers",    "<font face='Mono'>[Percent]</font>", "<font face='Mono'>\"Percent\"</font>"),
+    ("Advisory lock",  "<font face='Mono'>EXEC sp_getapplock @Resource=?, \u2026</font>",
+                       "<font face='Mono'>WITH _lock AS (SELECT pg_advisory_xact_lock(hashtextextended((?)::text,0))) SELECT 0 AS \"Result\" FROM _lock</font>"),
+    ("JSON array unpack",
+                       "<font face='Mono'>OPENJSON(CAST(? AS NVARCHAR(MAX)))</font>",
+                       "<font face='Mono'>jsonb_array_elements_text((?)::jsonb) AS \"value\"</font>"),
 ]
 story.append(Spacer(1, 2 * mm))
 story.append(tbl(rules, [36 * mm, 70 * mm, 64 * mm],
@@ -258,13 +293,19 @@ story += bullets([
 story.append(Paragraph("Postgres port \u2014 <font face='Mono'>npm run test:pg</font>", h2))
 story += bullets([
     "13 translator unit tests covering every rule in the table above.",
-    "10 live queries against an in-process Postgres (pglite): migration, end-to-end create (store \u2192 user \u2192 product \u2192 batch), BatchesOn TVF, CROSS APPLY in services, append-only trigger refusing UPDATE, multi-statement DELETE, a report with TOP + CONVERT + DATEADD, the supplier list with OUTER APPLY + STRING_AGG + CONVERT, commit-then-rollback transaction.",
-    "Runs in-process; no network, no system install. Pglite ships as a dev dependency only.",
+    "13 live queries against an in-process Postgres (pglite): migration, end-to-end create (store \u2192 user \u2192 product \u2192 batch), BatchesOn TVF, CROSS APPLY in services, append-only trigger refusing UPDATE, multi-statement DELETE, a report with TOP + CONVERT + DATEADD, the supplier list with OUTER APPLY + STRING_AGG + CONVERT, sp_getapplock, OPENJSON over a batch payload, full setup flow (lockStore + inserts + audit), commit-then-rollback transaction.",
+    "Total <b>26/26</b>. Runs in-process; no network, no system install. Pglite ships as a dev dependency only.",
+])
+story.append(Paragraph("Live Supabase + Render \u2014 verified", h2))
+story += bullets([
+    "Render service <font face='Mono'>srv-dcqbkaflk1mc73ao4b00</font> deploys automatically on every push to <font face='Mono'>main</font>.",
+    "First deploy reached <i>live</i> in ~2 minutes; the migration ran against Supabase and <font face='Mono'>/api/session</font> returned <font face='Mono'>{platform:true, needsSetup:true}</font>.",
+    "Two follow-up deploys (LAN gate fix and sp_getapplock translator rule) also reached <i>live</i>. After the user's first-store setup, <font face='Mono'>/api/session</font> returns <font face='Mono'>needsSetup:false</font>.",
 ])
 story.append(callout_box := Paragraph(
-    "<b>Not yet run against Supabase.</b> The next step, once the branch is deployed, is to point "
-    "<font face='Mono'>DATABASE_URL</font> at the Supabase pooler, start the Render service, and "
-    "run through the first-store setup.",
+    "<b>Live URL:</b> <font face='Mono'>https://expiryguard-m1jq.onrender.com</font>. Data is "
+    "visible in Supabase Studio under the <font face='Mono'>store</font> schema (not the default "
+    "<font face='Mono'>public</font> schema).",
     callout))
 
 # --- 6. Deployment recap ---
@@ -293,12 +334,35 @@ story += bullets([
     "Add employees from <b>Users</b>. Each sees the same data from any device.",
 ])
 
+# --- 6b. Fixes after first live deploy ---
+story.append(Paragraph("6b. Fixes after the first live deploy", h1))
+story.append(Paragraph(
+    "The service reached <i>live</i> on the first push. The next two issues were caught against the "
+    "real Supabase database and fixed in the three commits that follow:",
+    body))
+story.append(tbl([
+    ["<font face='Mono'>95b0764</font>",
+     "Port the server to PostgreSQL so it can deploy to Supabase + Render for free \u2014 first live deploy."],
+    ["<font face='Mono'>a7aaf3b</font>",
+     "Open the API on cloud deploys (DATABASE_URL or SQLSERVER_USER). Fixes the 403 \u2018ExpiryGuard is open to this computer only\u2019 that the LAN gate was returning from Render."],
+    ["<font face='Mono'>4f07177</font>",
+     "Translate <font face='Mono'>sp_getapplock</font> and <font face='Mono'>OPENJSON</font> so setup and legacy-migration work on Postgres. Fixes the \u2018Something went wrong on the server\u2019 banner on first-time store setup."],
+    ["<font face='Mono'>01efd42</font>",
+     "Update the docs for the Render + Supabase deploy, remove Vercel mentions."],
+], [36 * mm, 134 * mm], header_cells=["Commit", "What it changed"]))
+story.append(Spacer(1, 3 * mm))
+story.append(Paragraph(
+    "Both runtime fixes are covered by new tests in <font face='Mono'>scripts/test-db-pg.mjs</font> "
+    "(the OPENJSON case flushed out an ordering bug in the translator: the CAST-to-text rule was "
+    "running first and stealing the pattern). After reordering, 26/26 pass.",
+    body))
+
 # --- 7. Trade-offs ---
 story.append(Paragraph("7. Known trade-offs and follow-ups", h1))
 story += bullets([
     "<b>Render free plan sleeps</b> after 15 min of inactivity. First request after sleep takes ~30 s. Upgrade to $7/mo for always-on.",
     "<b>Supabase free pauses</b> projects after 7 days of no queries. Open the dashboard once to resume.",
-    "<b>Translator is regex-based</b>, not a parser. It covers every pattern used by the current services and is exercised by test:pg, but adding a new T-SQL feature (CTE in a VALUES, FOR XML, STUFF, OPENJSON\u2026) means adding a rule.",
+    "<b>Translator is regex-based</b>, not a parser. It covers every pattern used by the current services (including sp_getapplock and OPENJSON, added after the first live deploy) and is exercised by test:pg, but any new T-SQL feature a future service query uses means adding a rule.",
     "<b>Demo store</b> is only available on the laptop setup. Supabase free has one database per project; pointing <font face='Mono'>DEMO_DATABASE_URL</font> at a second Supabase project would enable it in the cloud.",
     "<b>No card-free SQL Server option exists today.</b> If one appears, the Azure SQL path in db-cloud.js is already in place.",
 ])

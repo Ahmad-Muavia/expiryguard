@@ -87,15 +87,26 @@ SECTIONS = [
           "Up to four workers find the text and run the neural network in parallel, so the page and video stay smooth "
           "while the camera is scanning."),
          ("SQL Server (SSMS)", "Microsoft's relational database, on this computer.",
-          "Main storage. Products and stock actions are saved in the <i>ExpiryGuard</i> database and can be opened in "
-          "SQL Server Management Studio. It holds products, batches, stock movements, sales, tasks and accounts."),
-         ("Local API (server/) with msnodesqlv8", "A small Node.js server part inside <i>npm run dev</i>, and the ODBC "
-          "driver package.",
-          "Passes data between the page and SQL Server using your Windows login. It checks the account and role of every request."),
+          "Main storage when running locally (<i>npm run dev</i> / <i>npm start</i>). Products and stock actions are saved in the "
+          "<i>ExpiryGuard</i> database and can be opened in SQL Server Management Studio."),
+         ("Local driver msnodesqlv8 (ODBC)", "A Windows-only ODBC driver package for SQL Server.",
+          "Lets the Node server connect to the local SQL Server using the Windows login, so no password is stored. "
+          "Used by <i>server/db.js</i> when <i>SQLSERVER_HOST=localhost</i>."),
+         ("Supabase (PostgreSQL 17)", "A hosted PostgreSQL database with a free plan (500&nbsp;MB).",
+          "Holds the online store's data at project <i>kcqendxtrymxbznfznse</i> in region eu-west-1. Every employee signs in "
+          "and reads/writes the same database from any device. Browse data in Supabase's Table Editor and SQL Editor "
+          "(schema <i>store</i>)."),
+         ("pg 8 (node-postgres)", "The cross-platform PostgreSQL client for Node.js.",
+          "Used by <i>server/db-pg.js</i> on Render to talk to Supabase. A translator in the same file rewrites every T-SQL query "
+          "to PostgreSQL at runtime, so the service code is identical between the two environments."),
+         ("Render.com", "A hosting service for Node.js web services with a free plan.",
+          "Runs the full server at <b>https://expiryguard-m1jq.onrender.com</b>, auto-redeploys on every push to <i>main</i>. "
+          "Config lives in <i>render.yaml</i>; one secret env var (<i>DATABASE_URL</i>) ties it to Supabase."),
+         ("pglite (@electric-sql/pglite)", "An in-process PostgreSQL built with WebAssembly.",
+          "Dev-only: lets <i>npm run test:pg</i> run the full Postgres migration and the real service queries inside Node, "
+          "without a system install. Not shipped to production."),
          ("localStorage", "Small key-value storage inside the browser.",
-          "Used by the online demo instead of SQL Server: the data stays in the visitor's own browser."),
-         ("Vercel", "A hosting service for websites.",
-          "Hosts the online demo, built automatically from the <i>main</i> branch on GitHub."),
+          "Used by the browser-only build (without a server) and by scanner-only screenshots: the data stays in that browser."),
          ("Notifications API", "Browser pop-up notifications.",
           "Shows expiry reminders (30/15/7/1 days) when you allow notifications."),
      ]),
@@ -218,7 +229,7 @@ steps = [
     "<b>Read text</b>: DateCodeNet reads each line through ONNX Runtime Web; Tesseract.js also reads the picture.",
     "<b>Understand</b>: the date parser finds labelled dates, the name module suggests the product name, and the combiner merges both engines.",
     "<b>Live auto-detect</b>: once two frames agree on a date, the app moves on by itself.",
-    "<b>Review and save</b>: React shows the pre-filled form; after you confirm, the product is stored in SQL Server (in the online demo: in the browser).",
+    "<b>Review and save</b>: React shows the pre-filled form; after you confirm, the product is stored in SQL Server locally, or in Supabase through Render in the cloud.",
 ]
 for i, s in enumerate(steps, 1):
     story.append(Paragraph(s, bullet, bulletText=f"{i}."))
@@ -227,7 +238,9 @@ story.append(Spacer(1, 6))
 summary = Table([
     [Paragraph("<b>Layer</b>", head), Paragraph("<b>Main tools</b>", head)],
     [Paragraph("Interface", small), Paragraph("React 18, Vite 8, JavaScript, HTML/CSS", small)],
-    [Paragraph("Browser features", small), Paragraph("getUserMedia camera, Canvas, Web Workers, Notifications; SQL Server for storage (localStorage in the online demo)", small)],
+    [Paragraph("Browser features", small), Paragraph("getUserMedia camera, Canvas, Web Workers, Notifications", small)],
+    [Paragraph("Local database", small), Paragraph("SQL Server (SSMS) through the ODBC driver msnodesqlv8", small)],
+    [Paragraph("Cloud database and hosting", small), Paragraph("Supabase (PostgreSQL 17) through pg; Render.com runs the Node server; pglite for dev tests", small)],
     [Paragraph("Text recognition", small), Paragraph("DateCodeNet (own model) on ONNX Runtime Web; Tesseract.js", small)],
     [Paragraph("Own logic", small), Paragraph("Text-region finder, line detector, date parser, name suggestions, live detector", small)],
     [Paragraph("Model training", small), Paragraph("Python 3.14, PyTorch, OpenCV, NumPy, Pillow, scikit-image, ONNX", small)],
