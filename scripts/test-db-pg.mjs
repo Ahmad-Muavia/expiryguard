@@ -149,6 +149,33 @@ await test('supplier list: OUTER APPLY + STRING_AGG + CONVERT', async () => {
   const rows = await db.query(sql, [1]);
   ok(rows.length >= 1, 'suppliers: ' + rows.length);
 });
+await test('sp_getapplock → pg_advisory_xact_lock', async () => {
+  // Must run inside a transaction, like lockStore() does.
+  await db.transaction(async (q) => {
+    const [row] = await q(
+      `DECLARE @r INT; EXEC @r = sp_getapplock @Resource = ?, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @r AS Result`,
+      ['store:0']);
+    ok(row && row.Result === 0, 'lockStore returns Result=0: ' + JSON.stringify(row));
+  });
+});
+await test('OPENJSON(CAST(? AS NVARCHAR(MAX))) → jsonb_array_elements_text', async () => {
+  const rows = await db.query(
+    'SELECT value FROM OPENJSON(CAST(? AS NVARCHAR(MAX)))',
+    [JSON.stringify(['a', 'b', 'c'])]);
+  ok(rows.length === 3 && rows[0].value === 'a', 'rows: ' + JSON.stringify(rows));
+});
+await test('full setup flow (lockStore + inserts + audit) end-to-end', async () => {
+  await db.transaction(async (q) => {
+    await q(`DECLARE @r INT; EXEC @r = sp_getapplock @Resource = ?, @LockMode = 'Exclusive', @LockOwner = 'Transaction', @LockTimeout = 15000; SELECT @r AS Result`, ['store:0']);
+    const [s] = await q('INSERT INTO store.Stores (Name, IsDemo) OUTPUT inserted.StoreId VALUES (?, ?)', ['FlowStore', 0]);
+    await q('INSERT INTO store.Categories (StoreId, Name) VALUES (?, ?)', [s.StoreId, 'X']);
+    const [u] = await q('INSERT INTO store.Users (StoreId, Username, FullName, Phone, RoleCode, PasswordHash, MustChangePassword) OUTPUT inserted.UserId VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [s.StoreId, 'owner', 'Owner', '', 'MANAGEMENT', 'scrypt$x$y', 0]);
+    await q('INSERT INTO store.AuditLog (StoreId, UserId, Action, Entity, EntityId, Detail, CreatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [s.StoreId, u.UserId, 'store.setup', 'store', s.StoreId, 'set up', '2026-12-30T08:00:00']);
+    ok(u.UserId > 0, 'full setup OK: user ' + u.UserId);
+  });
+});
 await test('transaction commits + rollback', async () => {
   const before = (await db.query('SELECT COUNT(*) AS n FROM store.Categories')).map((r) => Number(r.n))[0];
   await db.transaction(async (q) => { await q('INSERT INTO store.Categories (StoreId, Name) VALUES (?, ?)', [1, 'Produce']); });

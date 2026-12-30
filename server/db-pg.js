@@ -139,6 +139,13 @@ export function translate(sql) {
   sql = sql.replace(/\bSYSUTCDATETIME\s*\(\s*\)/gi, "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
   sql = sql.replace(/\bGETUTCDATE\s*\(\s*\)/gi, "(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')");
 
+  // OPENJSON(CAST(? AS NVARCHAR(MAX))) → jsonb_array_elements_text(($N)::jsonb). Must run before
+  // the generic CAST → ::text rule rewrites the inner cast and the composite pattern stops matching.
+  sql = sql.replace(
+    /\bOPENJSON\s*\(\s*CAST\s*\(\s*\?\s+AS\s+NVARCHAR\s*\(\s*MAX\s*\)\s*\)\s*\)/gi,
+    `jsonb_array_elements_text((?)::jsonb) AS "value"`,
+  );
+
   // ISNULL(a, b) → COALESCE(a, b)
   sql = sql.replace(/\bISNULL\s*\(/gi, 'COALESCE(');
 
@@ -169,6 +176,15 @@ export function translate(sql) {
 
   // STRING_AGG(expr, sep) WITHIN GROUP (ORDER BY col) → STRING_AGG(expr, sep ORDER BY col)
   sql = replaceStringAgg(sql);
+
+  // sp_getapplock (SQL Server application lock) → pg_advisory_xact_lock. Matches the exact text
+  // that common.lockStore() sends: one `?` becomes the resource key, and the returned column
+  // "Result" is set to 0 (the "lock granted synchronously" value in sp_getapplock). The CTE's
+  // SELECT evaluates pg_advisory_xact_lock as a side effect; Postgres releases it on commit.
+  sql = sql.replace(
+    /\bDECLARE\s+@r\s+INT;\s*EXEC\s+@r\s*=\s*sp_getapplock\s+@Resource\s*=\s*\?[^;]*;\s*SELECT\s+@r\s+AS\s+Result\b/gi,
+    `WITH _lock AS (SELECT pg_advisory_xact_lock(hashtextextended((?)::text, 0))) SELECT 0 AS "Result" FROM _lock`,
+  );
 
   // CROSS APPLY → CROSS JOIN LATERAL, OUTER APPLY → LEFT JOIN LATERAL ... ON TRUE
   sql = replaceApply(sql, 'CROSS\\s+APPLY', 'CROSS JOIN LATERAL', false);
