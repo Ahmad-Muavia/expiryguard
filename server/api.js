@@ -153,7 +153,10 @@ export function createApi({ databases, lan = false }) {
       const body = await readJson(req);
       const where = path === 'login' && body.demo ? 'demo' : 'live';
       if (!databases[where]) throw new AppError(404, 'The demo store does not exist yet. Run: npm run demo:reset');
-      if (path === 'setup' && !LOCAL.has(req.socket.remoteAddress)) throw new AppError(403, 'Set up the store on the computer it runs on.');
+      // Local laptop setup must run on the laptop itself. On a cloud host (lan is forced on there)
+      // the first visitor sets up the store — same self-gating as before: once any user exists,
+      // auth.setup refuses, so the window is just the minutes between deploy and first-run.
+      if (path === 'setup' && !lan && !LOCAL.has(req.socket.remoteAddress)) throw new AppError(403, 'Set up the store on the computer it runs on.');
       const session = await (path === 'setup' ? auth.setup : auth.login)(databases[where], body);
       setCookie(req, res, `${where}.${session.token}`, session.maxAge);
       return { user: publicUser(session.user, where) };

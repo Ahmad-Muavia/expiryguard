@@ -32,7 +32,9 @@ export function createPlatform(env) {
   const databases = { live: pg ? createDb(base) : createDb({ ...base, database: live }) };
   if (pg && demoUrl) databases.demo = createDb({ connectionString: demoUrl, ssl: base.ssl });
   else if (!pg && demoDb) databases.demo = createDb({ ...base, database: demoDb });
-  const lan = env.EXPIRYGUARD_LAN === '1';
+  // On a cloud host every request comes from a public IP, so the LAN gate must be on; otherwise
+  // every /api call is blocked as "open to this computer only".
+  const lan = env.EXPIRYGUARD_LAN === '1' || pg || !!env.SQLSERVER_USER;
 
   let timer = null;
   const check = async () => {
