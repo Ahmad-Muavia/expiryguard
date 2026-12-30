@@ -13,7 +13,7 @@ const listeners = new Set();
 let onSignedOut = () => {};
 export const whenSignedOut = (fn) => { onSignedOut = fn; };
 
-/** { user, needsSetup, hasDemo } or null when there is no platform server (e.g. on Vercel). */
+/** { user, needsSetup, hasDemo } or null when there is no platform server (browser-only build). */
 export async function getSession() {
   try {
     const res = await fetch('/api/session', { signal: AbortSignal.timeout(15000) });

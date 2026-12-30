@@ -1,4 +1,4 @@
-// Product records of the browser-only version (no server, e.g. the website on Vercel): localStorage.
+// Product records of the browser-only version (no platform server): localStorage.
 // The platform keeps its records in SQL Server instead (src/platform, server).
 //
 // All functions are async. Products always have the same shape in the app:

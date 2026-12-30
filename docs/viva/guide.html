@@ -91,7 +91,7 @@ code { font: 9pt Consolas, monospace; background: #eef2f0; padding: 0 2.5pt; }
 <tr><td>SSMS</td><td>View and back up the database</td><td>The standard tool; it is not the database itself</td></tr>
 <tr><td>msnodesqlv8 6.3, ODBC 18</td><td>Connect Node to SQL Server</td><td>Uses the Windows login, so no database password is stored</td></tr></table>
 <h3>Tools and deployment</h3>
-<table><tr><td style="width:23%">Git, GitHub</td><td>Versions of the code</td></tr><tr><td>Vercel</td><td>Hosts the public website: the scanner and a simple single-user version that stores data in the browser</td></tr><tr><td>Playwright with Microsoft Edge</td><td>Browser tests of whole workflows</td></tr></table>
+<table><tr><td style="width:23%">Git, GitHub</td><td>Versions of the code</td></tr><tr><td>Render</td><td>Hosts the full platform online (Node.js). Auto-deploys on every push to <code>main</code>.</td></tr><tr><td>Supabase</td><td>Hosts the PostgreSQL database online. The T-SQL queries are translated to Postgres by <code>server/db-pg.js</code>.</td></tr><tr><td>Playwright with Microsoft Edge</td><td>Browser tests of whole workflows</td></tr></table>
 </section>
 
 <section><h2>3. Architecture</h2>
@@ -99,10 +99,10 @@ code { font: 9pt Consolas, monospace; background: #eef2f0; padding: 0 2.5pt; }
 <p>The browser never talks to the database directly. It sends JSON to the server, and the server decides whether the role may do it.</p>
 <h3>Why other people see a change without reloading</h3>
 <p>Every page asks the server every 4 seconds for one small value that changes whenever something in the store changes. If it differs, the page loads its data again. This is called <b>polling</b>. It is simpler than WebSockets and fast enough for a store.</p>
-<h3>Two versions from the same code</h3>
-<table><thead><tr><th></th><th>Localhost (full platform)</th><th>Vercel website</th></tr></thead>
-<tr><td>Accounts and roles</td><td>Yes</td><td>No</td></tr><tr><td>Data</td><td>SQL Server, shared</td><td>Browser storage, one person</td></tr><tr><td>Scanner and model</td><td colspan="2">The same</td></tr></table>
-<p>At the start the page asks <code>/api/session</code>. If a server answers, the platform opens; if not, the single-user version opens.</p>
+<h3>Three ways to run the same code</h3>
+<table><thead><tr><th></th><th>Localhost</th><th>Render + Supabase (online)</th><th>Browser-only build</th></tr></thead>
+<tr><td>Accounts and roles</td><td>Yes</td><td>Yes</td><td>No</td></tr><tr><td>Data</td><td>SQL Server, shared</td><td>PostgreSQL, shared</td><td>Browser storage, one person</td></tr><tr><td>Scanner and model</td><td colspan="3">The same</td></tr></table>
+<p>At the start the page asks <code>/api/session</code>. If a server answers, the platform opens; if not, the single-user version opens. The server itself is written in T-SQL; <code>server/db-pg.js</code> translates every query to Postgres when <code>DATABASE_URL</code> is set, so one codebase runs against SQL Server on the laptop and PostgreSQL in the cloud.</p>
 <h3>Where to find things in the code</h3>
 <table><tr><td style="width:33%">training/</td><td>Image generator, network, training, export</td></tr>
 <tr><td>src/ml/</td><td>Finding text in a photo and running the model</td></tr>
@@ -241,7 +241,7 @@ code { font: 9pt Consolas, monospace; background: #eef2f0; padding: 0 2.5pt; }
 <tr><td>Manager</td><td>Dashboard, then the batch page with its movements</td><td>“Every unit can be traced to a person and time.”</td></tr>
 <tr><td>SSMS</td><td><code>SELECT * FROM ExpiryGuardDemo.store.CurrentStock ORDER BY DaysRemaining;</code></td><td>“The same data in SQL Server.”</td></tr></table>
 <h3>If something goes wrong</h3>
-<ul><li><b>Camera fails:</b> use <i>Upload Image</i>. <b>Date misread:</b> correct it and explain why confirmation exists.</li><li><b>Database not reachable:</b> start the <i>SQL Server</i> service in Windows Services.</li><li><b>Everything fails:</b> show the website expiry-guard-dusky.vercel.app and the screenshots in this file.</li></ul>
+<ul><li><b>Camera fails:</b> use <i>Upload Image</i>. <b>Date misread:</b> correct it and explain why confirmation exists.</li><li><b>Local database not reachable:</b> start the <i>SQL Server</i> service in Windows Services.</li><li><b>Everything fails:</b> show the online version at <code>expiryguard-m1jq.onrender.com</code> and the screenshots in this file.</li></ul>
 <figure style="width:21%"><img src="shelf.jpg" alt="Shelf staff page on a phone"><figcaption>Shelf staff at phone width.</figcaption></figure>
 </section>
 
@@ -279,7 +279,7 @@ code { font: 9pt Consolas, monospace; background: #eef2f0; padding: 0 2.5pt; }
 <h3>Difficult questions</h3>
 <div class="qa"><b>Your accuracy is on synthetic data. Is it real?</b><p>It shows that the method works and beats Tesseract on the same pictures. It is not the accuracy in a store. On our 21 real photos it was 70%. The next step is a larger test with real photos.</p></div>
 <div class="qa"><b>Have you tested it in a real store?</b><p>No. We tested complete workflows with a demo store of invented data. A trial in a store would come next.</p></div>
-<div class="qa"><b>Why does the website not have the roles?</b><p>Vercel hosts the pages, but it cannot reach the SQL Server on our laptop. Online we would need a hosted server and database.</p></div>
+<div class="qa"><b>How is it hosted online?</b><p>Render.com runs the Node server, Supabase hosts the PostgreSQL database. The server code is written in T-SQL throughout; <code>server/db-pg.js</code> translates every query to Postgres at runtime when <code>DATABASE_URL</code> is set, so the same codebase runs against SQL Server on the laptop and PostgreSQL in the cloud.</p></div>
 <div class="qa"><b>Does it work with 100,000 products?</b><p>We have not measured that. The inventory page now loads all batches at once, so it would need paging on the server first.</p></div>
 <div class="qa"><b>Did you use AI tools to build this?</b><p>Answer truthfully and follow your university's rules. The Git history names Claude as co-author, so examiners can see it. Explain what you decided yourselves, and show that you understand each part.</p></div>
 </section>

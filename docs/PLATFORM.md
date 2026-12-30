@@ -14,7 +14,7 @@ Browser (React)                       Node server                         SQL Se
 - **Pictures stay in the browser.** The date-code model and the text recognition run there. Only the values a person confirmed go to the server (and the product picture, if chosen).
 - **One central database.** No page keeps stock of its own. After a change by anybody, `/api/pulse` returns another number and open pages load their data again, within about 4 seconds.
 - **Two ways to run, one server code:** inside Vite (`npm run dev`) or alone with the built pages (`npm start`).
-- **Without a server** (the Vercel site) the same build opens the earlier browser-only version for one person. `src/main.jsx` decides this by asking `/api/session`.
+- **Without a server** the same build opens the earlier browser-only version for one person. `src/main.jsx` decides this by asking `/api/session`.
 
 ## 2. Roles
 
@@ -138,7 +138,7 @@ A till can use `POST sales/import` with `{ rows: [{ code, quantity, unitPrice, s
 
 **Other devices in the store:** set `EXPIRYGUARD_LAN=1` and open `http://<name of the computer>:8080`. Browsers allow the camera only on `localhost` or HTTPS, so for scanning from a phone put a reverse proxy with a certificate (e.g. Caddy) in front.
 
-**On the internet:** Vercel serves only the pages and cannot reach a SQL Server on your computer. The full platform needs a host that runs Node, and a SQL Server it can reach (e.g. Azure SQL). `server/db.js` signs in with Windows; for a hosted database its connection string needs a user and password from the environment. This has not been done or tested.
+**On the internet:** the full platform now runs on **Render.com** against a **Supabase** PostgreSQL database — live at <https://expiryguard-m1jq.onrender.com>. `server/db.js` dispatches to `server/db-pg.js` when `DATABASE_URL` is set; that module translates the T-SQL queries the services use to PostgreSQL at runtime, so one codebase serves both environments. Full guide: [DEPLOY.md](DEPLOY.md). Alternative on SQL Server (Azure SQL via `mssql`): set `SQLSERVER_HOST` + `SQLSERVER_USER` + `SQLSERVER_PASSWORD` instead.
 
 **Backup:** back up the database in SSMS (*Tasks > Back Up*).
 

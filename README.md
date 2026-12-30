@@ -8,13 +8,14 @@ to type them.
 - **Shelf Staff:** puts stock on the shelf, records sales, carries out tasks.
 - **Management:** approves discounts, returns and disposals; sees stock, sales, losses and reports.
 
-Everybody has an own account and works on the same SQL Server database. How it works inside:
-[technical documentation](docs/PLATFORM.md). For the viva: [technology and viva guide](docs/ExpiryGuard_Viva_Guide.pdf).
+Everybody has an own account and works on the same database. How it works inside:
+[technical documentation](docs/PLATFORM.md). Cloud deployment:
+[Supabase + Render guide](docs/DEPLOY.md). For the viva: [technology and viva guide](docs/ExpiryGuard_Viva_Guide.pdf).
 
-| Version | What it is |
+| Where it runs | What it does |
 |---|---|
-| **Full platform:** `npm run dev`, http://localhost:5173 | accounts, roles, SQL Server ([setup](#sql-server-ssms)) |
-| **Website:** https://expiry-guard-dusky.vercel.app | the scanner and a simple dashboard for one person; products stay in that browser |
+| **Online:** https://expiryguard-m1jq.onrender.com | the whole platform on Render; every employee signs in from any device, data lives in Supabase (PostgreSQL) |
+| **Local:** `npm run dev`, http://localhost:5173 | the whole platform on this laptop against SQL Server through SSMS ([setup](#sql-server-ssms)) |
 
 **The scanner**
 
@@ -39,7 +40,8 @@ Everybody has an own account and works on the same SQL Server database. How it w
   Check with `node -v` and `npm -v` in a new terminal.
 - A recent **Chrome, Edge or Firefox**.
 - A webcam (built-in or USB).
-- For the full platform: Windows with SQL Server (Express is enough) and *ODBC Driver 18 for SQL Server*.
+- For the full platform on this laptop: Windows with SQL Server (Express is enough) and *ODBC Driver 18 for SQL Server*.
+- For the online deployment: nothing to install locally (see [docs/DEPLOY.md](docs/DEPLOY.md)).
 
 ## 2. Install and run
 
@@ -62,6 +64,7 @@ npm run test:inventory # dashboard numbers, CSV export, stock actions
 npm run test:storage # browser storage, as used by the online demo
 npm run test:rules   # FEFO, recommendations, permissions
 npm run test:platform # the whole server on SQL Server (uses temporary databases)
+npm run test:pg       # the Postgres port: translator + migration + key queries on in-process pglite
 npm run test:scan    # product-name suggestions, live auto-detect decisions, combining engines
 npm run test:model   # model parity (JS + ONNX vs PyTorch) + end-to-end accuracy on held-out images
 npm run compare:engines  # Tesseract vs trained model vs Auto (dates and product names)
@@ -174,6 +177,26 @@ SELECT * FROM ExpiryGuard.store.CurrentStock ORDER BY DaysRemaining;
 
 Change stock only in the app: it keeps quantities, history and money consistent.
 
+### Online deployment (Supabase + Render)
+
+Live: **https://expiryguard-m1jq.onrender.com** — the same app, but the data lives in a
+PostgreSQL database on Supabase. Set up once in the browser (store name + first management
+account) and every employee signs in from their phone, tablet or laptop against the same data.
+
+The server itself is written in T-SQL throughout. When `DATABASE_URL=postgres://…` is set, a
+translator in [server/db-pg.js](server/db-pg.js) rewrites every query to PostgreSQL on the fly
+(OUTPUT → RETURNING, CROSS/OUTER APPLY → LATERAL, SELECT TOP → LIMIT, DATEDIFF/DATEADD → interval
+arithmetic, CONVERT(char(N), x, 23/126) → TO_CHAR, ISNULL → COALESCE, sp_getapplock →
+pg_advisory_xact_lock, identifiers quoted so case is kept…). Full guide and the deploy steps:
+[docs/DEPLOY.md](docs/DEPLOY.md). Design brief: [docs/ExpiryGuard_Cloud_Deploy.pdf](docs/ExpiryGuard_Cloud_Deploy.pdf).
+
+Browsing the cloud data: use the Supabase **SQL Editor** on the project page, with the schema
+set to `store`:
+
+```sql
+SELECT * FROM store."CurrentStock" ORDER BY "DaysLeft";
+```
+
 ## 6. Project structure
 
 ```
@@ -199,8 +222,10 @@ src/
                 dateCode.worker.js (Web Worker)
   platform/     the pages of the full platform: menu, one file per page, tables, charts, export
 shared/         platform.js: roles, FEFO, recommendations (used by server and pages)
-server/         api.js (addresses, permissions), db.js, services/ (stock, tasks, reports...), demo.js
-database/       migrations/ (run by the server on first use)
+server/         api.js (addresses, permissions), db.js (dispatcher), db-pg.js (Postgres + T-SQL translator),
+                db-cloud.js (Azure SQL via mssql), services/ (stock, tasks, reports...), demo.js
+database/       migrations/ (SQL Server, run by the server on first use)
+                migrations-pg/ (PostgreSQL mirror used by the cloud deploy)
 public/models/datecode/   trained model: datecode.onnx (8-bit, for ONNX Runtime) + model.json/weights.bin
                 (32-bit, for the JS engine)
 scripts/        copy-tesseract-assets.mjs (postinstall: Tesseract + ONNX Runtime files),
@@ -246,10 +271,12 @@ training/       Python: synthetic data generator, model, training, evaluation, e
 
 **Data**
 - *No sign-in page on localhost*: check `SQLSERVER_HOST` in `.env.local`, then restart `npm run dev`.
-- *"The database cannot be reached"*: start the *SQL Server* service (Windows: Services), then try again.
+- *"The database cannot be reached"* (local): start the *SQL Server* service (Windows: Services), then try again.
+- *"The database cannot be reached"* (online): the Supabase project may have paused after 7 days of
+  inactivity. Open <https://supabase.com/dashboard> once to resume; next request on the Render URL works.
+- *The online URL is slow on the first request*: Render's free plan sleeps the service after 15 min of
+  no traffic. The first request after a sleep takes ~30 s; the next ones are normal.
 - *Forgotten password*: management sets a new first password under *Employees*.
-- In the online demo products are stored in that browser only. Clearing site data or using a private
-  window removes them, and other browsers will not see them.
 
 ## 8. The trained date-code model
 

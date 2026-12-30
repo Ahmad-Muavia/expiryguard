@@ -5,7 +5,7 @@ import { removeOldSamples } from './services/storageService.js';
 import './index.css';
 
 // With a server (npm run dev / npm start) this is the platform with accounts and SQL Server.
-// Without one, e.g. on Vercel, it is the browser-only version for one person.
+// Without one it is the browser-only version for one person.
 const Platform = lazy(() => import('./platform/PlatformApp.jsx'));
 const BrowserOnly = lazy(() => import('./App.jsx'));
 
