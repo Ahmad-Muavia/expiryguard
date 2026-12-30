@@ -68,10 +68,11 @@ a typo in the connection string.
 
 Still inside the Render URL:
 
-1. Click **Set up this store** on the sign-in page.
+1. The first page is **Set up your store**.
 2. Fill in the store name and the first user (role: Management).
-3. Sign in with that user. From **Users** you can now add inventory operators and shelf staff —
-   every employee gets their own username and password and signs in from any device.
+3. You are signed in with that user. Employees create their own account on the first page, and you
+   approve them under **Employees**. You can also add them there yourself. Every employee has their
+   own username and password and signs in from any device.
 
 The data they enter and the stock they move are kept in the Supabase database. Anyone who signs
 in — on a phone, tablet, laptop — sees the same, up-to-date numbers.

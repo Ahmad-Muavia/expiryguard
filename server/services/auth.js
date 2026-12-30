@@ -1,14 +1,15 @@
 // Accounts, passwords (scrypt) and sessions.
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { ROLES } from '../../shared/platform.js';
+import { ROLES, SIGNUP_ROLES } from '../../shared/platform.js';
 import { CATEGORIES } from '../../src/utils/stock.js';
 import { AppError } from '../db.js';
-import { audit, idOf, invalid, lockStore, money, oneOf, stamp, text, timeText, wholeNumber } from './common.js';
+import { audit, idOf, invalid, lockStore, money, notify, oneOf, stamp, text, timeText, wholeNumber } from './common.js';
 
 const derive = promisify(scrypt);
 const COST = { N: 16384, r: 8, p: 1 };
 const SESSION_HOURS = 12;
+const MAX_PENDING = 50; // the sign-up page is public: more open requests than this are refused
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 5;
 
@@ -34,7 +35,11 @@ function checkUsername(value) {
   return name;
 }
 
-const userFrom = (r) => ({ id: r.UserId, storeId: r.StoreId, username: r.Username, fullName: r.FullName, phone: r.Phone, role: r.RoleCode, isActive: r.IsActive, mustChangePassword: r.MustChangePassword, lastLoginAt: r.LastLogin || null });
+// Signed up, but management has not let them in yet. (Accounts made by management start with
+// MustChangePassword, and everybody who was ever let in and used the account has a last sign-in.)
+const isPending = (r) => !r.IsActive && !r.MustChangePassword && !r.LastLoginAt;
+// Boolean(): PostgreSQL returns these columns as 0 and 1.
+const userFrom = (r) => ({ id: r.UserId, storeId: r.StoreId, username: r.Username, fullName: r.FullName, phone: r.Phone, role: r.RoleCode, isActive: Boolean(r.IsActive), mustChangePassword: Boolean(r.MustChangePassword), lastLoginAt: r.LastLogin || null, pending: isPending(r) });
 const USER_SELECT = `SELECT u.*, ${timeText('u.LastLoginAt')} AS LastLogin FROM store.Users u`;
 
 export const needsSetup = async (db) => !(await db.query('SELECT TOP 1 1 AS x FROM store.Users')).length;
@@ -66,6 +71,29 @@ export async function setup(db, input) {
   return login(db, { username, password });
 }
 
+/** Somebody asks for an account on the sign-up page. It cannot be used until management activates it. */
+export async function signup(db, input) {
+  const username = checkUsername(input.username);
+  const fullName = text(input.fullName, 80, 'Your name', { required: true });
+  const phone = text(input.phone, 40, 'Phone');
+  const role = oneOf(input.role, SIGNUP_ROLES, 'Role');
+  const passwordHash = await hashPassword(checkPassword(input.password, username));
+  await db.transaction(async (q) => {
+    const [store] = await q('SELECT TOP 1 StoreId FROM store.Stores ORDER BY StoreId');
+    if (!store) throw new AppError(409, 'The store is not set up yet. Reload the page.');
+    await lockStore(q, store.StoreId);
+    if ((await q('SELECT 1 AS x FROM store.Users WHERE Username = ?', [username])).length) invalid({ username: 'This user name is taken.' });
+    const [open] = await q('SELECT COUNT(*) AS n FROM store.Users WHERE StoreId = ? AND IsActive = 0 AND MustChangePassword = 0 AND LastLoginAt IS NULL', [store.StoreId]);
+    if (Number(open.n) >= MAX_PENDING) throw new AppError(429, 'Too many accounts are waiting for approval. Please speak to management.');
+    const [user] = await q('INSERT INTO store.Users (StoreId, Username, FullName, Phone, RoleCode, PasswordHash, IsActive) OUTPUT inserted.UserId VALUES (?, ?, ?, ?, ?, ?, 0)',
+      [store.StoreId, username, fullName, phone, role, passwordHash]);
+    const ctx = { storeId: store.StoreId, userId: user.UserId, now: new Date() };
+    await audit(q, ctx, 'user.signup', 'user', user.UserId, `${fullName} (${username}) asked for an account, ${ROLES[role]}`);
+    await notify(q, ctx, { role: 'MANAGEMENT' }, { kind: 'ACCOUNT', title: 'New account to approve', body: `${fullName} (${username}) signed up as ${ROLES[role]}.`, link: 'staff', key: `signup:${user.UserId}` });
+  });
+  return { pending: true };
+}
+
 export async function login(db, input) {
   const username = typeof input.username === 'string' ? input.username.trim().slice(0, 40) : '';
   const password = typeof input.password === 'string' ? input.password.slice(0, 200) : '';
@@ -79,6 +107,7 @@ export async function login(db, input) {
       await db.query(`UPDATE store.Users SET FailedLogins = CASE WHEN FailedLogins + 1 >= ${MAX_FAILS} THEN 0 ELSE FailedLogins + 1 END,
         LockedUntil = CASE WHEN FailedLogins + 1 >= ${MAX_FAILS} THEN DATEADD(MINUTE, ${LOCK_MINUTES}, SYSDATETIME()) ELSE LockedUntil END WHERE UserId = ?`, [row.UserId]);
     }
+    if (ok && isPending(row)) throw new AppError(403, 'Your account is waiting for approval by management. Try again later.');
     throw wrong;
   }
   const token = randomBytes(32).toString('base64url');
@@ -138,7 +167,7 @@ export async function saveUser(db, ctx, id, input) {
     const isActive = input.isActive !== false;
     if (userId === ctx.userId && (!isActive || role !== old.RoleCode)) throw new AppError(409, 'You cannot deactivate yourself or change your own role.');
     await q('UPDATE store.Users SET FullName = ?, Phone = ?, RoleCode = ?, IsActive = ? WHERE UserId = ?', [fullName, phone, role, isActive ? 1 : 0, userId]);
-    const changes = [old.RoleCode !== role && `role ${ROLES[old.RoleCode]} → ${ROLES[role]}`, old.IsActive !== isActive && (isActive ? 'activated' : 'deactivated')];
+    const changes = [old.RoleCode !== role && `role ${ROLES[old.RoleCode]} → ${ROLES[role]}`, Boolean(old.IsActive) !== isActive && (isActive ? 'activated' : 'deactivated')];
     if (input.password) {
       await q('UPDATE store.Users SET PasswordHash = ?, MustChangePassword = 1, FailedLogins = 0, LockedUntil = NULL WHERE UserId = ?', [await hashPassword(checkPassword(input.password, old.Username)), userId]);
       changes.push('new password set');

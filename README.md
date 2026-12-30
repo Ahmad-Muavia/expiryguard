@@ -160,8 +160,9 @@ not read as dates.
 1. Copy `.env.example` to `.env.local`. `SQLSERVER_HOST=localhost` is the default instance; use
    `localhost\NAME` for a named one. ExpiryGuard signs in with your Windows login, without a password.
 2. Run `npm run dev`. The databases and tables are created on first use.
-3. **Set up your store:** the first page asks for the store and your management account. Add the other
-   employees under *Employees*; each chooses an own password at the first sign-in.
+3. **Set up your store:** the first page asks for the store and your management account. The other
+   employees sign up on the first page and you approve them under *Employees* (tick *Active: may sign in*),
+   or you add them there yourself; then each chooses an own password at the first sign-in.
 4. **Records of the earlier version** (table `dbo.Products`, or saved in the browser): *Settings* offers to
    copy them, with a backup to download. The originals are not changed.
 

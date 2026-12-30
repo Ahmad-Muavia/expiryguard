@@ -1,6 +1,8 @@
 // Facts and rules used by both the server and the browser. No storage, no network.
 
 export const ROLES = { OPERATOR: 'Inventory Operator', SHELF: 'Shelf Staff', MANAGEMENT: 'Management' };
+/** Roles somebody may ask for on the sign-up page. Only management can make another manager. */
+export const SIGNUP_ROLES = ['OPERATOR', 'SHELF'];
 
 /** What each role may do. The server checks this on every request; the browser only hides what is not allowed. */
 const PERMISSIONS = {

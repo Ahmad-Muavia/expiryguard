@@ -315,6 +315,25 @@ const PARTS = {
     check('five wrong passwords lock the account for a while', (await newbie('POST', 'login', { username: 'newbie', password: 'another-one-2' })).status === 429);
     check('managers cannot lock themselves out', (await manager('PUT', 'users/1', { fullName: 'Mona', role: 'SHELF' })).status === 409);
 
+    console.log('Signing up');
+    const applicant = client();
+    const form = { fullName: 'Sana Applicant', username: 'sana', role: 'SHELF', password: PASSWORD };
+    check('nobody can sign up as management', (await applicant('POST', 'signup', { ...form, role: 'MANAGEMENT' })).status === 400);
+    check('a taken user name is refused', (await applicant('POST', 'signup', { ...form, username: 'mona' })).data.fields?.username);
+    check('a short password is refused', (await applicant('POST', 'signup', { ...form, password: 'short' })).status === 400);
+    const asked = await applicant('POST', 'signup', { ...form, isActive: true, storeId: 99 });
+    check('signing up gives no session', asked.status === 200 && asked.data.pending && !applicant.setCookie && (await applicant('GET', 'batches')).status === 401, asked);
+    const early = await applicant('POST', 'login', { username: 'sana', password: PASSWORD });
+    check('no sign-in before the approval, and the reason is given', early.status === 403 && /approval/.test(early.data.error), early);
+    check('with a wrong password the waiting account is not given away', (await applicant('POST', 'login', { username: 'sana', password: 'wrong' })).status === 401);
+    const waiting = (await manager('GET', 'users')).data.find((u) => u.username === 'sana');
+    check('management sees the request and is notified', waiting.pending && !waiting.isActive && (await manager('GET', 'notifications')).data.some((n) => n.kind === 'ACCOUNT' && n.link === 'staff'), waiting);
+    check('other employees cannot approve it', (await operator('PUT', `users/${waiting.id}`, { ...waiting, isActive: true })).status === 403);
+    await manager('PUT', `users/${waiting.id}`, { ...waiting, isActive: true });
+    check('after the approval the sign-in works', (await applicant('POST', 'login', { username: 'sana', password: PASSWORD })).status === 200 && (await applicant('GET', 'batches')).status === 200);
+    await manager('PUT', `users/${waiting.id}`, { ...waiting, isActive: false });
+    check('deactivated later: no longer shown as waiting', (await manager('GET', 'users')).data.find((u) => u.username === 'sana').pending === false);
+
     console.log('Roles');
     const { batchId, productId } = (await operator('POST', 'receipts', delivery())).data;
     const deny = async (who, list) => (await Promise.all(list.map(([m, p, b]) => who(m, p, m === 'GET' ? undefined : b || {})))).map((r) => r.status);

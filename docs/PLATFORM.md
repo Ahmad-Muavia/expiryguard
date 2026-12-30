@@ -102,11 +102,11 @@ In SSMS: `SELECT * FROM ExpiryGuard.store.CurrentStock ORDER BY DaysRemaining;`
 
 ## 6. API
 
-JSON under `/api`. All addresses need a session except `session`, `login` and `setup`.
+JSON under `/api`. All addresses need a session except `session`, `login`, `signup` and `setup`.
 
 | Address | Purpose |
 |---|---|
-| `GET session`, `POST login, setup, logout, password`, `PUT profile` | sign-in and own account |
+| `GET session`, `POST login, signup, setup, logout, password`, `PUT profile` | sign-in and own account |
 | `GET pulse, lists, settings`, `PUT settings` | change number, choices for forms, settings |
 | `users`, `products`, `suppliers` (`GET`, `POST`, `PUT /:id`), `POST products/import`, `products/:id/image` | master data |
 | `GET lookup?code=` | product of a barcode or carton barcode |
@@ -126,6 +126,7 @@ A till can use `POST sales/import` with `{ rows: [{ code, quantity, unitPrice, s
 ## 8. Security
 
 - Passwords: scrypt with salt, at least 8 characters; locked for a while after repeated wrong ones; first passwords must be changed.
+- Sign-up: the first page (`#/signup`) lets a new employee ask for an *Inventory Operator* or *Shelf Staff* account. It cannot be used until management ticks *Active: may sign in* under *Employees*; management is notified. At most 50 requests wait at a time.
 - Sessions: random token in an HttpOnly, SameSite=Strict cookie, 12 hours; the database holds only its hash.
 - All values go to SQL Server as parameters. Every query is limited to the employee's store.
 - Pictures: only real JPEG, PNG or WebP files up to a fixed size.

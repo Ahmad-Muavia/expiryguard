@@ -161,6 +161,8 @@ export function createApi({ databases, lan = false }) {
       setCookie(req, res, `${where}.${session.token}`, session.maxAge);
       return { user: publicUser(session.user, where) };
     }
+    // No session yet: management has to activate the account first.
+    if (req.method === 'POST' && path === 'signup') return auth.signup(databases.live, await readJson(req));
     if (req.method === 'POST' && path === 'logout') {
       if (store) await auth.logout(databases[store], token);
       setCookie(req, res, '', 0);

@@ -18,14 +18,14 @@ export default function Staff() {
             columns={[
               { key: 'fullName', label: 'Name', render: (u) => <><button type="button" className="link-cell" onClick={() => setEditing(u)}>{u.fullName}</button>{u.id === user.id && <span className="muted"> (you)</span>}</> }, { key: 'username', label: 'User name' }, { key: 'role', label: 'Role', value: (u) => ROLES[u.role] },
               { key: 'phone', label: 'Phone', render: (u) => u.phone || '—' }, { key: 'lastLoginAt', label: 'Last sign-in', render: (u) => time(u.lastLoginAt) },
-              { key: 'isActive', label: 'Account', value: (u) => (u.isActive ? 1 : 0), render: (u) => <span className={`tag ${u.isActive ? 'tag-ok' : ''}`}>{!u.isActive ? 'Deactivated' : u.mustChangePassword ? 'Has not chosen a password yet' : 'Active'}</span> },
+              { key: 'isActive', label: 'Account', value: (u) => (u.isActive ? 1 : 0), render: (u) => <span className={`tag ${u.isActive ? 'tag-ok' : u.pending ? 'tag-warn' : ''}`}>{u.pending ? 'Waiting for approval' : !u.isActive ? 'Deactivated' : u.mustChangePassword ? 'Has not chosen a password yet' : 'Active'}</span> },
             ]}
           />
         )}
       </Loaded>
       {editing && (
         <FormDialog
-          title={editing.id ? editing.fullName : 'New employee'} initial={{ ...editing, password: '' }} busy={busy} error={error} onClose={() => { setEditing(null); setError(null); }} onSubmit={(v) => run(editing.id ? 'PUT' : 'POST', editing.id ? `users/${editing.id}` : 'users', v)}
+          title={editing.id ? editing.fullName : 'New employee'} note={editing.pending ? 'This person signed up and is waiting for approval. Check the name and the role, then tick "Active: may sign in" and save.' : undefined} initial={{ ...editing, password: '' }} busy={busy} error={error} onClose={() => { setEditing(null); setError(null); }} onSubmit={(v) => run(editing.id ? 'PUT' : 'POST', editing.id ? `users/${editing.id}` : 'users', v)}
           fields={[
             { key: 'fullName', label: 'Name', maxLength: 80 }, ...(editing.id ? [] : [{ key: 'username', label: 'User name', maxLength: 40, hint: 'Used to sign in. It cannot be changed later.' }]), { key: 'phone', label: 'Phone', optional: true },
             ...(editing.id === user.id ? [] : [
