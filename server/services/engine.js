@@ -49,8 +49,8 @@ export async function runEngine(db, storeId, now = new Date()) {
         t.Status = 'CLOSED';
       }
     }
-    await q(`UPDATE d SET EndsAt = ? FROM store.Discounts d JOIN store.Batches b ON b.BatchId = d.BatchId WHERE b.StoreId = ? AND d.EndsAt IS NULL
-      AND NOT EXISTS (SELECT 1 FROM store.InventoryBalances i WHERE i.BatchId = d.BatchId AND i.Zone <> 'QUARANTINE' AND i.Quantity > 0)`, [stamp(now), storeId]);
+    await q(`UPDATE store.Discounts SET EndsAt = ? WHERE EndsAt IS NULL AND BatchId IN (SELECT b.BatchId FROM store.Batches b WHERE b.StoreId = ?
+      AND NOT EXISTS (SELECT 1 FROM store.InventoryBalances i WHERE i.BatchId = b.BatchId AND i.Zone <> 'QUARANTINE' AND i.Quantity > 0))`, [stamp(now), storeId]);
 
     let created = 0;
     for (const [productId, list] of byProduct) {

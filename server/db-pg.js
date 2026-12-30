@@ -12,26 +12,10 @@ const cleanMessage = (err) => String(err.message || err).replace(/\[[^\]]*\]/g, 
 // T-SQL → Postgres translator
 // ---------------------------------------------------------------------------
 
-// Uppercase keywords that look PascalCase to the regex but must stay as keywords.
-const KEYWORDS = new Set([
-  'As', 'And', 'Or', 'Not', 'Is', 'In', 'Null', 'True', 'False',
-  'Select', 'From', 'Where', 'Join', 'Left', 'Right', 'Inner', 'Outer', 'Cross', 'On',
-  'Group', 'Order', 'By', 'Having', 'Union', 'All', 'Distinct', 'Case', 'When', 'Then', 'Else', 'End',
-  'Insert', 'Into', 'Values', 'Update', 'Set', 'Delete', 'Returning',
-  'Begin', 'Commit', 'Rollback', 'Transaction',
-  'Create', 'Table', 'Index', 'View', 'Trigger', 'Function',
-  'If', 'Exists', 'Between', 'Like', 'Asc', 'Desc', 'With',
-  'Day', 'Month', 'Year', 'Hour', 'Minute', 'Second', 'Interval',
-  'Date', 'Time', 'Timestamp', 'Integer', 'Varchar', 'Text', 'Numeric', 'Decimal', 'Boolean',
-  'Count', 'Sum', 'Avg', 'Max', 'Min',
-  'Union', 'Intersect', 'Except', 'Limit', 'Offset', 'Fetch', 'First', 'Next', 'Rows', 'Only',
-  'Lateral', 'Add', 'Mfg', // MfgDate etc are quoted via column names, bare "Mfg" is only an alias
-]);
-
 /** Walk the string once. Skip string literals and already-quoted identifiers. Convert T-SQL
- *  square-bracketed identifiers `[Name]` to `"Name"`, and wrap PascalCase bare identifiers in
- *  double quotes so Postgres keeps them case-sensitive. Function names that are PascalCase stay
- *  bare if listed above. Numbers and separators pass through untouched.                       */
+ *  square-bracketed identifiers `[Name]` to `"Name"`, and wrap mixed-case bare identifiers in
+ *  double quotes so Postgres keeps their case. SQL keywords and functions must therefore be written
+ *  in upper or lower case. Numbers and separators pass through untouched. */
 function quoteIdentifiers(sql) {
   let out = '';
   const n = sql.length;
@@ -60,13 +44,11 @@ function quoteIdentifiers(sql) {
       let j = i;
       while (j < n && /\w/.test(sql[j])) j++;
       const id = sql.slice(i, j);
-      // Keyword? Keep bare.
-      if (KEYWORDS.has(id)) { out += id; i = j; continue; }
       // All-caps or all-lower → not an identifier we need to quote.
       if (id === id.toUpperCase() || id === id.toLowerCase()) { out += id; i = j; continue; }
-      // Only PascalCase (starts uppercase, has at least one lowercase anywhere) gets quoted.
-      if (/^[A-Z]/.test(id) && /[a-z]/.test(id)) { out += '"' + id + '"'; i = j; continue; }
-      out += id; i = j;
+      // Mixed case: columns (PascalCase) and result names (camelCase, such as AS expiryDate).
+      // Unquoted, Postgres would return them in lower case and the app would not find them.
+      out += '"' + id + '"'; i = j;
     } else {
       out += c; i++;
     }
@@ -129,7 +111,7 @@ export function translate(sql) {
   // We can't move TOP to the end without a parser, but per-query we usually only have one TOP.
   // Replace `SELECT TOP n` with `SELECT` and append ` LIMIT n` at the end of the first top-level
   // SELECT. For nested uses (unlikely), inject LIMIT right before the closing of the subquery.
-  sql = sql.replace(/\bSELECT\s+TOP\s+(\d+)\s+/gi, 'SELECT __TOP__$1__ ');
+  sql = sql.replace(/\bSELECT\s+TOP\s*\(?\s*(\d+)\s*\)?\s+/gi, 'SELECT __TOP__$1__ ');
   // Then move __TOP__n__ to a LIMIT at the end of its SELECT/subquery.
   sql = moveTops(sql);
 
@@ -293,8 +275,17 @@ export function bindParams(sqlText, params = []) {
     idx++;
     return `$${idx}`;
   });
-  return { sql: out, params: params.slice(0, idx) };
+  // Yes/no columns are SMALLINT here, so true and false are sent as 1 and 0.
+  return { sql: out, params: params.slice(0, idx).map((p) => (typeof p === 'boolean' ? Number(p) : p)) };
 }
+
+// The services expect the values SQL Server returns. By default Postgres gives sums, counts and money
+// as text, which breaks additions and comparisons. Every SMALLINT in the schema is a yes/no column.
+const PARSERS = {
+  20: Number, // BIGINT: COUNT, SUM of whole numbers
+  21: (v) => v !== '0', // SMALLINT
+  1700: Number, // NUMERIC: money
+};
 
 export function createPgDb({ connectionString, host, port = 5432, database, user, password, ssl, driver }) {
   // Driver: 'pg' (default, connects to a real Postgres) or 'pglite' (in-process, for tests).
@@ -308,15 +299,16 @@ export function createPgDb({ connectionString, host, port = 5432, database, user
       try {
         if (useLite) {
           const { PGlite } = await import('@electric-sql/pglite');
-          const lite = new PGlite(connectionString || 'memory://');
+          const lite = new PGlite(connectionString || 'memory://', { parsers: PARSERS });
           // Wrap to look like a pg.Pool: supports .query(text, params).
           return { lite, kind: 'lite' };
         }
-        const { Pool } = await import('pg');
+        const { Pool, types } = (await import('pg')).default;
         const config = connectionString
           ? { connectionString, ssl: ssl ?? { rejectUnauthorized: false } }
           : { host, port, database, user, password, ssl: ssl ?? { rejectUnauthorized: false } };
         config.max = 4;
+        config.types = { getTypeParser: (oid, format) => PARSERS[oid] || types.getTypeParser(oid, format) };
         const pool = new Pool(config);
         pool.on('error', (err) => console.error('[pg pool]', err.message));
         return { pool, kind: 'pool' };
