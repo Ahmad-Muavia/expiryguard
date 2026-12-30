@@ -9,13 +9,15 @@ const root = fileURLToPath(new URL('..', import.meta.url));
 const envFile = join(root, '.env.local');
 if (existsSync(envFile)) process.loadEnvFile(envFile);
 const { env } = process;
-if (!env.SQLSERVER_HOST) {
-  console.error('Set SQLSERVER_HOST (and, for cloud hosts, SQLSERVER_USER + SQLSERVER_PASSWORD) first.');
-  console.error('Local: copy .env.example to .env.local. Cloud: set them on the host (e.g. Render).');
+if (!env.SQLSERVER_HOST && !env.DATABASE_URL) {
+  console.error('Set one of:');
+  console.error('  DATABASE_URL="postgres://user:pw@host:5432/db"   (Supabase, Neon, Render Postgres)');
+  console.error('  SQLSERVER_HOST=localhost                          (local SSMS, Windows Auth)');
+  console.error('  SQLSERVER_HOST=... + SQLSERVER_USER + SQLSERVER_PASSWORD  (Azure SQL)');
   process.exit(1);
 }
 // On a cloud host the server must listen on every interface so the platform's router can reach it.
-const cloud = !!env.SQLSERVER_USER;
+const cloud = !!(env.DATABASE_URL || env.SQLSERVER_USER);
 const dist = join(root, 'dist');
 if (!existsSync(join(dist, 'index.html'))) {
   console.error('The website is not built yet. Run: npm run build');

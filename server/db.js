@@ -1,11 +1,16 @@
-// SQL Server access. Local path: uses the Windows login of whoever starts the server, through the
-// ODBC driver, so no password is stored and SQL Server does not need TCP/IP enabled. Cloud path
-// (createDb called with `user` + `password`) delegates to db-cloud.js, which uses the cross-platform
-// `mssql` package so the same code runs on a Linux host (e.g. Render) against Azure SQL Database.
-// All values go in as parameters either way.
+// Database access. Three paths, picked from the options passed in:
+//   1. `connectionString` or `kind === 'pg'`  → db-pg.js (PostgreSQL via `pg`, also pglite in tests).
+//      This is the cloud path on Supabase + Render.
+//   2. `user` + `password` (no `kind: 'pg'`)  → db-cloud.js (SQL Server via `mssql`). Earlier
+//      Azure SQL path; kept for anyone with a subscription that can host SQL Server.
+//   3. plain `host` + `database`              → local Windows Authentication through ODBC (msnodesqlv8),
+//      the SSMS-friendly setup a developer uses on this laptop.
+// Services call createDb(options).query(sql, params) with `?` placeholders either way. The pg path
+// translates T-SQL to Postgres on the fly so no service code needs changes.
 import { readdir, readFile } from 'node:fs/promises';
 import { AppError } from './db-errors.js';
 import { createCloudDb } from './db-cloud.js';
+import { createPgDb } from './db-pg.js';
 
 export { AppError };
 
@@ -35,7 +40,9 @@ async function withThread(work) {
 const cleanMessage = (err) => String(err.message).replace(/\[[^\]]*\]/g, '').trim();
 
 export function createDb(options) {
-  // Cloud SQL Server (username + password, e.g. Azure SQL): delegate to the cross-platform driver.
+  // Postgres (Supabase, Neon, pglite in tests): a connectionString or an explicit `kind: 'pg'`.
+  if (options.connectionString || options.kind === 'pg' || options.driver === 'pglite') return createPgDb(options);
+  // SQL Server with username + password (Azure SQL etc.).
   if (options.user) return createCloudDb(options);
   const { host, database, driver = 'ODBC Driver 18 for SQL Server' } = options;
   if (!/^[\w.\\,:()-]+$/.test(host)) throw new Error(`SQLSERVER_HOST is not a valid server name: ${host}`);

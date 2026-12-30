@@ -5,14 +5,18 @@ import { runAllStores } from './services/engine.js';
 
 const HOUR = 3600000;
 
-/** Local (Windows Auth): SQLSERVER_HOST (required), SQLSERVER_DATABASE, SQLSERVER_DEMO_DATABASE,
- *  SQLSERVER_DRIVER, EXPIRYGUARD_LAN.
- *  Cloud (Azure SQL etc.): also SQLSERVER_USER + SQLSERVER_PASSWORD, and optionally SQLSERVER_PORT.
- *  When SQLSERVER_USER is set the cross-platform mssql driver is used and the connection is
- *  encrypted; SQLSERVER_DEMO_DATABASE is optional (free Azure tier has one database per server). */
+/** Three setups:
+ *  - LOCAL (Windows Auth): SQLSERVER_HOST (required), SQLSERVER_DATABASE, SQLSERVER_DEMO_DATABASE,
+ *    SQLSERVER_DRIVER, EXPIRYGUARD_LAN. Uses the laptop's ODBC driver.
+ *  - CLOUD SQL SERVER (Azure SQL): also SQLSERVER_USER + SQLSERVER_PASSWORD, SQLSERVER_PORT.
+ *  - CLOUD POSTGRES (Supabase, Neon, Render Postgres): DATABASE_URL="postgres://user:pw@host:5432/db".
+ *    Takes precedence over the SQL Server variables; the T-SQL in services is translated at runtime. */
 export function createPlatform(env) {
-  const base = { host: env.SQLSERVER_HOST, driver: env.SQLSERVER_DRIVER || undefined };
-  if (env.SQLSERVER_USER) {
+  const pg = !!env.DATABASE_URL;
+  const base = pg
+    ? { connectionString: env.DATABASE_URL, ssl: env.PGSSL === '0' ? false : undefined }
+    : { host: env.SQLSERVER_HOST, driver: env.SQLSERVER_DRIVER || undefined };
+  if (!pg && env.SQLSERVER_USER) {
     base.user = env.SQLSERVER_USER;
     base.password = env.SQLSERVER_PASSWORD;
     if (env.SQLSERVER_PORT) base.port = Number(env.SQLSERVER_PORT);
@@ -20,10 +24,14 @@ export function createPlatform(env) {
     if (env.SQLSERVER_TRUST_CERT === '1') base.trustServerCertificate = true;
   }
   const live = env.SQLSERVER_DATABASE || 'ExpiryGuard';
-  const demo = env.SQLSERVER_DEMO_DATABASE || (env.SQLSERVER_USER ? null : 'ExpiryGuardDemo');
-  if (demo && live.toLowerCase() === demo.toLowerCase()) throw new Error('SQLSERVER_DATABASE and SQLSERVER_DEMO_DATABASE must be two different databases.');
-  const databases = { live: createDb({ ...base, database: live }) };
-  if (demo) databases.demo = createDb({ ...base, database: demo });
+  // Demo DB: only the local path keeps a second database by default. Cloud (Supabase, Azure)
+  // typically gives one DB per project, so it's opt-in via SQLSERVER_DEMO_DATABASE / DEMO_DATABASE_URL.
+  const demoUrl = env.DEMO_DATABASE_URL;
+  const demoDb = env.SQLSERVER_DEMO_DATABASE || (pg || env.SQLSERVER_USER ? null : 'ExpiryGuardDemo');
+  if (!pg && demoDb && live.toLowerCase() === demoDb.toLowerCase()) throw new Error('SQLSERVER_DATABASE and SQLSERVER_DEMO_DATABASE must be two different databases.');
+  const databases = { live: pg ? createDb(base) : createDb({ ...base, database: live }) };
+  if (pg && demoUrl) databases.demo = createDb({ connectionString: demoUrl, ssl: base.ssl });
+  else if (!pg && demoDb) databases.demo = createDb({ ...base, database: demoDb });
   const lan = env.EXPIRYGUARD_LAN === '1';
 
   let timer = null;

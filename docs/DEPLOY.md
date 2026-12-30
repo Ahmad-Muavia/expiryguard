@@ -1,79 +1,66 @@
 # Deploying ExpiryGuard to the cloud
 
 This guide takes ExpiryGuard from running on your laptop to running on the public web, free, in
-about 20 minutes.
+about 20 minutes. **No card needed** on either service.
 
-- **Database**: Azure SQL Database free offer (SQL Server compatible, so the schema you already run
-  in SSMS runs there unchanged). 100 000 vCore-seconds + 32 GB a month, free forever.
-- **Host**: Render.com free web service. The app sleeps after 15 min of no traffic and wakes up on
-  the next request (that first request can take ~30 s).
-- **Local SSMS keeps working**. Nothing in this guide changes how `npm run dev` or `npm start`
-  behave when `.env.local` points at your laptop's SQL Server. You end up with two databases: one
-  on your laptop (SSMS) and one in the cloud (Azure SQL). They do not share data.
+- **Database**: Supabase (PostgreSQL, free, 500 MB).
+- **Host**: Render.com free web service.
+- **Local SSMS keeps working**. You end up with two separate databases: one on your laptop (SQL
+  Server, through SSMS) and one in the cloud (Supabase Postgres). They do not share data. The
+  server translates its T-SQL queries to Postgres on the fly, so no code changes between the two.
 
 ---
 
-## 1. Create the cloud database (Azure SQL Database, free)
+## 1. Create the cloud database (Supabase)
 
-1. Sign in at <https://portal.azure.com> with a Microsoft account. Microsoft may ask for a card to
-   prove you are a person; the **free SQL offer does not charge it**.
-2. Search for **SQL databases** → **+ Create**.
-3. Pick a subscription and a resource group (create a new one, e.g. `expiryguard-rg`).
-4. **Database name**: `ExpiryGuard`.
-5. **Server**: **Create new**.
-   - Server name: anything available, e.g. `expiryguard-sql-<yourname>` — this becomes
-     `<name>.database.windows.net`, which is your `SQLSERVER_HOST`.
-   - Authentication method: **Use SQL authentication**.
-   - Server admin login: `egadmin`.
-   - Password: a long one, write it down — this is `SQLSERVER_PASSWORD`.
-   - Location: anywhere near you.
-6. Under **Compute + storage** → **Configure database**, pick the **Free offer** (if you have no
-   free DB yet) and **General Purpose – Serverless – Standard-series**. If the free option is
-   greyed out you already have one in this subscription; pick the cheapest serverless option (it
-   pauses when idle and costs nothing while paused).
-7. Under **Networking**:
-   - **Connectivity method**: Public endpoint.
-   - **Firewall rules**: tick **Add current client IP address** (so SSMS can connect from your
-     laptop) and **Allow Azure services and resources to access this server** (so Render can).
-8. Leave the rest at defaults and click **Review + create** → **Create**.
-9. When the deployment is done, open the SQL server resource (the `*.database.windows.net` one),
-   not just the database, and copy the **Server name**.
+1. Go to **<https://supabase.com>** → **Start your project** → sign up with **GitHub** or an
+   e-mail. No card asked.
+2. **New project**:
+   - Name: `expiryguard`.
+   - Database password: a long one, write it down.
+   - Region: nearest to you.
+   - Plan: **Free**.
+3. Wait ~2 min for the project to provision.
+4. In the project, open **Settings → Database → Connection string**.
+5. Pick the **Transaction pooler** tab. Copy the URI; it looks like
 
-### Test it from your laptop with SSMS
+   ```
+   postgres://postgres.<project-ref>:[YOUR-PASSWORD]@aws-0-<region>.pooler.supabase.com:5432/postgres
+   ```
 
-1. Open SSMS → **Connect** → **Database Engine**.
-2. Server name: `expiryguard-sql-<yourname>.database.windows.net`.
-3. Authentication: **SQL Server Authentication**.
-4. Login: `egadmin`, password: the one you set.
-5. **Connect**. Under **Databases** you should see `ExpiryGuard` (empty).
+6. Replace `[YOUR-PASSWORD]` with the password from step 2. This whole string is your
+   `DATABASE_URL`.
 
-If SSMS refuses, add your public IP under the SQL server's **Networking → Firewall rules**.
+> Why the Transaction pooler and not the direct connection? Render's free tier hibernates and then
+> opens connections in bursts — the pooler handles that gracefully. The direct connection is for
+> long-running tools (SSMS/pgAdmin).
 
 ---
 
 ## 2. Deploy the app (Render.com)
 
-1. Push the current branch to GitHub (`git push`). The repository already is
+1. Push the current branch to GitHub (`git push`). The repo is
    `https://github.com/Ahmad-Muavia/expiryguard`.
-2. Sign in at <https://render.com> with your GitHub account. No card asked on the free tier.
+2. Go to **<https://render.com>** → sign in with your GitHub account. No card asked on the free
+   tier.
 3. **New +** → **Blueprint** → pick the `expiryguard` repository.
 4. Render reads [`render.yaml`](../render.yaml) and offers one web service called `expiryguard`.
-5. Four values are marked *secret* and must be typed in before Render starts the build:
+5. One value is marked *secret* and must be pasted before the build starts:
 
-   | Key                 | Value                                                    |
-   |---------------------|----------------------------------------------------------|
-   | `SQLSERVER_HOST`    | `expiryguard-sql-<yourname>.database.windows.net`        |
-   | `SQLSERVER_DATABASE`| `ExpiryGuard`                                            |
-   | `SQLSERVER_USER`    | `egadmin`                                                |
-   | `SQLSERVER_PASSWORD`| the password from step 1.5                               |
+   | Key            | Value                                                               |
+   |----------------|---------------------------------------------------------------------|
+   | `DATABASE_URL` | the full connection string from step 1 (with the real password)     |
 
-6. Click **Apply**. The first build takes ~5 minutes (installs node_modules, runs `vite build`).
+6. Click **Apply**. The first build takes ~5 min (installs node_modules, runs `vite build`).
 7. When the service is live, Render shows a URL like `https://expiryguard.onrender.com`.
    Open it: you land on the sign-in page.
 
-On the first request the server connects to Azure SQL, creates the `store` schema, and runs the
-migration. The next request is normal. If something goes wrong, the Render **Logs** tab shows the
-error — usually a firewall rule or the password.
+On the first request the server connects to Supabase, creates the `store` schema (tables,
+triggers, functions, the `BatchesOn` view), and marks the migration applied. Second request on
+is normal.
+
+If something goes wrong, the **Logs** tab in Render shows the error — usually a wrong password or
+a typo in the connection string.
 
 ---
 
@@ -86,35 +73,50 @@ Still inside the Render URL:
 3. Sign in with that user. From **Users** you can now add inventory operators and shelf staff —
    every employee gets their own username and password and signs in from any device.
 
-The data they enter and the stock they move are kept in the Azure SQL database. Anyone who signs
-in sees the same, up-to-date numbers.
+The data they enter and the stock they move are kept in the Supabase database. Anyone who signs
+in — on a phone, tablet, laptop — sees the same, up-to-date numbers.
 
 ---
 
 ## 4. Day-to-day
 
-- **Local work**: keep running `npm run dev` or `npm start` against your laptop's SSMS as before.
-  Your `.env.local` has only the local keys, so `SQLSERVER_USER` is not set, and the server picks
-  the Windows-Authentication driver. Your laptop and the cloud are two separate databases.
+- **Local work** keeps running against SSMS (`npm run dev` / `npm start`). Your `.env.local` has
+  only the local keys, so `DATABASE_URL` is not set and the server picks the Windows-Auth driver.
+  Your laptop and the cloud are two separate databases.
 - **Deploy a change**: commit to `main` and push. Render rebuilds automatically.
-- **Browse the cloud data in SSMS**: connect SSMS to the Azure server as in step 1. You can read
-  every table and view, same as locally.
-- **Rotating the password**: change it on the Azure SQL server → update `SQLSERVER_PASSWORD` in
-  Render's **Environment** → click **Save, rebuild and deploy**.
-- **Free limits**: the Azure free database pauses after one hour of no activity and resumes on the
-  next query (a few seconds). The Render free service sleeps after 15 min. Both are fine for a
-  demo; for always-on behaviour, upgrade either side.
+- **Browse the cloud data**: in the Supabase dashboard open **Table editor** or run SQL in
+  **SQL editor**. You can read every table and view — same as SSMS, different UI.
+- **Rotating the password**: change it in Supabase → **Settings → Database** → **Reset database
+  password**. Update `DATABASE_URL` in Render's **Environment** → **Save, rebuild and deploy**.
+- **Free limits**: Supabase free pauses projects after 7 days of no activity and resumes on the
+  next query. Render's free service sleeps after 15 min of inactivity; the first request after a
+  sleep takes ~30 s. Both are fine for a demo; for always-on, pay $7/mo on either side.
+
+---
+
+## 5. Switching back and forth (dev vs. prod)
+
+| Where you run                   | Env you set              | Driver used          |
+|---------------------------------|--------------------------|----------------------|
+| `npm start` on laptop with SSMS | `SQLSERVER_HOST=localhost` (default) | msnodesqlv8 (Windows Auth) |
+| Render + Supabase               | `DATABASE_URL=postgres://…`          | pg                   |
+| Render + Azure SQL              | `SQLSERVER_HOST=…` + `SQLSERVER_USER` + `SQLSERVER_PASSWORD` | mssql |
+
+Each service query is written once in T-SQL; `server/db-pg.js` translates it to Postgres when the
+Postgres driver is active.
 
 ---
 
 ## Troubleshooting
 
 - *"The database cannot be reached"* in the UI → check the Render logs. Most often:
-  - `Login failed for user 'egadmin'`: wrong `SQLSERVER_PASSWORD`.
-  - `Cannot open server ... requested by the login. Client with IP address ... is not allowed`:
-    enable **Allow Azure services and resources to access this server** in the Azure SQL
-    **Networking** tab.
+  - Wrong password inside `DATABASE_URL`.
+  - Using the "Direct connection" URL on Render free: switch to the **Transaction pooler** URL.
+  - Supabase project paused after 7 days of inactivity: open the Supabase dashboard once, then
+    retry.
 - *The first request is very slow* → Render woke up a sleeping service. The second request is
   normal.
-- *A build fails with `msnodesqlv8`* → the package is in `optionalDependencies` and Render skips
-  it on Linux. If it still runs, re-check that `optionalDependencies` is still in `package.json`.
+- *A build fails with `msnodesqlv8`* → it's in `optionalDependencies` and Render skips it on
+  Linux. If it still runs, re-check `optionalDependencies` in `package.json`.
+- *A query returns `column "storeid" does not exist`* → a service query reached pg without going
+  through the translator. Open an issue (or run `scripts/test-db-pg.mjs` locally to reproduce).

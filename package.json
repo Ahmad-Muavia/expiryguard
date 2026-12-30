@@ -21,18 +21,21 @@
     "test:storage": "node scripts/test-storage.mjs",
     "test:rules": "node scripts/test-platform-rules.mjs",
     "test:platform": "node scripts/test-platform.mjs",
-    "test:inventory": "node scripts/test-inventory.mjs"
+    "test:inventory": "node scripts/test-inventory.mjs",
+    "test:pg": "node scripts/test-db-pg.mjs"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "^1.0.0",
     "barcode-detector": "^3.2.5",
     "mssql": "^11.0.3",
     "onnxruntime-web": "^1.31.1",
+    "pg": "^8.23.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "tesseract.js": "^5.1.1"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.2.17",
     "@vitejs/plugin-react": "^6.3.0",
     "vite": "^8.3.6"
   },
