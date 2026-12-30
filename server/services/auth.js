@@ -4,7 +4,7 @@ import { promisify } from 'node:util';
 import { ROLES } from '../../shared/platform.js';
 import { CATEGORIES } from '../../src/utils/stock.js';
 import { AppError } from '../db.js';
-import { audit, idOf, invalid, lockStore, money, oneOf, stamp, text, timeText, wholeNumber } from './common.js';
+import { audit, idOf, invalid, lockStore, money, notify, oneOf, stamp, text, timeText, wholeNumber } from './common.js';
 
 const derive = promisify(scrypt);
 const COST = { N: 16384, r: 8, p: 1 };
@@ -23,9 +23,9 @@ async function passwordMatches(password, stored) {
 const DUMMY = hashPassword(randomBytes(12).toString('hex')); // so that unknown names take as long as wrong passwords
 const hashToken = (token) => createHash('sha256').update(token).digest('hex');
 
-function checkPassword(password, username = '') {
+function checkPassword(password) {
   const p = typeof password === 'string' ? password : '';
-  invalid({ password: p.length < 8 ? 'Use at least 8 characters for the password.' : p.length > 200 ? 'The password is too long.' : username && p.toLowerCase().includes(username.toLowerCase()) ? 'The password may not contain the user name.' : null });
+  invalid({ password: p.length < 8 ? 'Use at least 8 characters for the password.' : p.length > 200 ? 'The password is too long.' : null });
   return p;
 }
 function checkUsername(value) {
@@ -34,7 +34,8 @@ function checkUsername(value) {
   return name;
 }
 
-const userFrom = (r) => ({ id: r.UserId, storeId: r.StoreId, username: r.Username, fullName: r.FullName, phone: r.Phone, role: r.RoleCode, isActive: r.IsActive, mustChangePassword: r.MustChangePassword, lastLoginAt: r.LastLogin || null });
+// Boolean(): PostgreSQL returns these columns as 0 and 1.
+const userFrom = (r) => ({ id: r.UserId, storeId: r.StoreId, username: r.Username, fullName: r.FullName, phone: r.Phone, role: r.RoleCode, isActive: Boolean(r.IsActive), mustChangePassword: Boolean(r.MustChangePassword), lastLoginAt: r.LastLogin || null });
 const USER_SELECT = `SELECT u.*, ${timeText('u.LastLoginAt')} AS LastLogin FROM store.Users u`;
 
 export const needsSetup = async (db) => !(await db.query('SELECT TOP 1 1 AS x FROM store.Users')).length;
@@ -55,13 +56,33 @@ export async function setup(db, input) {
   const storeName = text(input.storeName, 100, 'Store name', { required: true });
   const username = checkUsername(input.username);
   const fullName = text(input.fullName, 80, 'Your name', { required: true });
-  const password = checkPassword(input.password, username);
+  const password = checkPassword(input.password);
   await db.transaction(async (q) => {
     await lockStore(q, 0);
     if ((await q('SELECT TOP 1 1 AS x FROM store.Users')).length) throw new AppError(409, 'The store is already set up. Sign in.');
     const storeId = await createStore(q, { name: storeName });
     const userId = await insertUser(q, storeId, { username, fullName, role: 'MANAGEMENT', password });
     await audit(q, { storeId, userId, now: new Date() }, 'store.setup', 'store', storeId, `${storeName} set up by ${fullName}`);
+  });
+  return login(db, { username, password });
+}
+
+/** Somebody creates an account on the sign-up page, with any role, and is signed in at once. */
+export async function signup(db, input) {
+  const username = checkUsername(input.username);
+  const fullName = text(input.fullName, 80, 'Your name', { required: true });
+  const phone = text(input.phone, 40, 'Phone');
+  const role = oneOf(input.role, Object.keys(ROLES), 'Role');
+  const password = checkPassword(input.password);
+  await db.transaction(async (q) => {
+    const [store] = await q('SELECT TOP 1 StoreId FROM store.Stores ORDER BY StoreId');
+    if (!store) throw new AppError(409, 'The store is not set up yet. Reload the page.');
+    await lockStore(q, store.StoreId);
+    if ((await q('SELECT 1 AS x FROM store.Users WHERE Username = ?', [username])).length) invalid({ username: 'This user name is taken.' });
+    const userId = await insertUser(q, store.StoreId, { username, fullName, phone, role, password });
+    const ctx = { storeId: store.StoreId, userId, now: new Date() };
+    await audit(q, ctx, 'user.signup', 'user', userId, `${fullName} (${username}) signed up, ${ROLES[role]}`);
+    await notify(q, ctx, { role: 'MANAGEMENT' }, { kind: 'ACCOUNT', title: 'New account', body: `${fullName} (${username}) signed up as ${ROLES[role]}.`, link: 'staff', key: `signup:${userId}` });
   });
   return login(db, { username, password });
 }
@@ -101,7 +122,7 @@ export const logout = (db, token) => db.query('DELETE FROM store.Sessions WHERE 
 export async function changePassword(db, ctx, input, token) {
   const [row] = await db.query('SELECT Username, PasswordHash FROM store.Users WHERE UserId = ?', [ctx.userId]);
   if (!(await passwordMatches(String(input.current || ''), row.PasswordHash))) invalid({ current: 'The current password is wrong.' });
-  const password = checkPassword(input.password, row.Username);
+  const password = checkPassword(input.password);
   if (password === input.current) invalid({ password: 'Choose a new password.' });
   const hash = await hashPassword(password);
   await db.transaction(async (q) => {
@@ -116,7 +137,7 @@ export async function updateProfile(db, ctx, input) {
   return { ok: true };
 }
 
-export const listUsers = async (db, ctx) => (await db.query(`${USER_SELECT} WHERE u.StoreId = ? ORDER BY u.IsActive DESC, u.FullName`, [ctx.storeId])).map(userFrom);
+export const listUsers = async (db, ctx) => (await db.query(`${USER_SELECT} WHERE u.StoreId = ? AND u.DeletedAt IS NULL ORDER BY u.IsActive DESC, u.FullName`, [ctx.storeId])).map(userFrom);
 
 export async function saveUser(db, ctx, id, input) {
   const role = oneOf(input.role, Object.keys(ROLES), 'Role');
@@ -126,26 +147,46 @@ export async function saveUser(db, ctx, id, input) {
     await lockStore(q, ctx.storeId);
     if (!id) {
       const username = checkUsername(input.username);
-      const password = checkPassword(input.password, username);
+      const password = checkPassword(input.password);
       if ((await q('SELECT 1 AS x FROM store.Users WHERE Username = ?', [username])).length) invalid({ username: 'This user name is taken.' });
       const userId = await insertUser(q, ctx.storeId, { username, fullName, phone, role, password, mustChange: true });
       await audit(q, ctx, 'user.create', 'user', userId, `${fullName} (${username}), ${ROLES[role]}`);
       return { id: userId };
     }
     const userId = idOf(id, 'Employee');
-    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ?', [userId, ctx.storeId]);
+    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ? AND DeletedAt IS NULL', [userId, ctx.storeId]);
     if (!old) throw new AppError(404, 'Employee not found.');
     const isActive = input.isActive !== false;
     if (userId === ctx.userId && (!isActive || role !== old.RoleCode)) throw new AppError(409, 'You cannot deactivate yourself or change your own role.');
     await q('UPDATE store.Users SET FullName = ?, Phone = ?, RoleCode = ?, IsActive = ? WHERE UserId = ?', [fullName, phone, role, isActive ? 1 : 0, userId]);
-    const changes = [old.RoleCode !== role && `role ${ROLES[old.RoleCode]} → ${ROLES[role]}`, old.IsActive !== isActive && (isActive ? 'activated' : 'deactivated')];
+    const changes = [old.RoleCode !== role && `role ${ROLES[old.RoleCode]} → ${ROLES[role]}`, Boolean(old.IsActive) !== isActive && (isActive ? 'activated' : 'deactivated')];
     if (input.password) {
-      await q('UPDATE store.Users SET PasswordHash = ?, MustChangePassword = 1, FailedLogins = 0, LockedUntil = NULL WHERE UserId = ?', [await hashPassword(checkPassword(input.password, old.Username)), userId]);
+      await q('UPDATE store.Users SET PasswordHash = ?, MustChangePassword = 1, FailedLogins = 0, LockedUntil = NULL WHERE UserId = ?', [await hashPassword(checkPassword(input.password)), userId]);
       changes.push('new password set');
     }
     if (!isActive || input.password || role !== old.RoleCode) await q('DELETE FROM store.Sessions WHERE UserId = ? AND UserId <> ?', [userId, ctx.userId]);
     await audit(q, ctx, 'user.edit', 'user', userId, `${fullName}: ${changes.filter(Boolean).join(', ') || 'details changed'}`);
     return { id: userId };
+  });
+}
+
+/** The account is gone for good and its user name is free again. Past records keep the person's name. */
+export async function deleteUser(db, ctx, id) {
+  const userId = idOf(id, 'Employee');
+  if (userId === ctx.userId) throw new AppError(409, 'You cannot delete your own account.');
+  const unusable = await hashPassword(randomBytes(32).toString('hex'));
+  return db.transaction(async (q) => {
+    await lockStore(q, ctx.storeId);
+    // Two managers deleting each other at the same moment would leave a store without management.
+    if (!(await q('SELECT 1 AS x FROM store.Users WHERE UserId = ? AND IsActive = 1', [ctx.userId])).length) throw new AppError(401, 'Please sign in.');
+    const [old] = await q('SELECT * FROM store.Users WHERE UserId = ? AND StoreId = ? AND DeletedAt IS NULL', [userId, ctx.storeId]);
+    if (!old) throw new AppError(404, 'Employee not found.');
+    await q('DELETE FROM store.Sessions WHERE UserId = ?', [userId]);
+    await q("UPDATE store.Tasks SET AssignedTo = NULL WHERE AssignedTo = ? AND Status IN ('PENDING', 'AWAITING_APPROVAL', 'APPROVED', 'IN_PROGRESS')", [userId]);
+    // Nobody can choose a user name with a colon, so this one never collides.
+    await q("UPDATE store.Users SET IsActive = 0, DeletedAt = ?, Username = ?, Phone = '', PasswordHash = ? WHERE UserId = ?", [stamp(ctx.now), `deleted:${userId}`, unusable, userId]);
+    await audit(q, ctx, 'user.delete', 'user', userId, `${old.FullName} (${old.Username}) deleted`);
+    return { ok: true };
   });
 }
 

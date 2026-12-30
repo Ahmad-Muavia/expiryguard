@@ -1,6 +1,6 @@
 // The platform: sign-in, navigation by role, and the pages.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import { getSession, request, usePulse, whenSignedOut } from './api.js';
+import { getSession, markSignedIn, markSignedOut, request, usePulse, whenSignedOut } from './api.js';
 import { can } from '../../shared/platform.js';
 import { Session } from './ui.jsx';
 import SignIn, { FirstPassword } from './pages/SignIn.jsx';
@@ -43,6 +43,7 @@ const MENU = {
   ],
 };
 const EXTRA = ['batches', 'notifications', 'profile'];
+const AUTH_PAGES = ['signup', 'login']; // for visitors; somebody signed in sees the dashboard there
 const NEEDS = { receive: 'stock.receive', sell: 'sale.view', tasks: 'task.view', plan: 'reports.view', returns: 'return.view', issues: 'issue.resolve', reports: 'reports.view', activity: 'activity.view', staff: 'users.manage', settings: 'settings.manage' };
 
 /** '#/inventory?status=SOON' -> { page, param, query } */
@@ -57,11 +58,12 @@ export default function PlatformApp({ initial }) {
   const [route, setRoute] = useState(readHash);
   const [menuOpen, setMenuOpen] = useState(false);
   const { user } = session;
+  const isAuthPage = AUTH_PAGES.includes(route.page);
 
   useEffect(() => {
     const onHash = () => { setRoute(readHash()); setMenuOpen(false); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', onHash);
-    whenSignedOut(() => setSession((s) => (s.user ? { ...s, user: null, ended: true } : s)));
+    whenSignedOut(() => { markSignedOut(); setSession((s) => (s.user ? { ...s, user: null, ended: true } : s)); });
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   const unread = usePulse(!!user && !user.mustChangePassword);
@@ -69,18 +71,21 @@ export default function PlatformApp({ initial }) {
   const reloadSession = useCallback(async () => { const s = await getSession(); if (s) setSession(s); }, []);
   const value = useMemo(() => ({ user, navigate, reloadSession }), [user, navigate, reloadSession]);
 
-  if (!user) return <SignIn session={session} onSignedIn={(u) => { setSession({ ...session, user: u, ended: false, needsSetup: false }); window.location.hash = '/'; }} />;
+  if (!user) return <SignIn session={session} page={isAuthPage ? route.page : route.page === 'home' && !session.ended ? 'signup' : 'login'} navigate={navigate} onSignedIn={(u) => { markSignedIn(); setSession({ ...session, user: u, ended: false, needsSetup: false }); window.location.hash = '/'; }} />;
   if (user.mustChangePassword) return <FirstPassword user={user} onDone={reloadSession} />;
 
   const signOut = async () => {
     await request('POST', 'logout').catch(() => {});
+    markSignedOut();
+    navigate('login');
     setSession({ ...session, user: null, ended: false });
     reloadSession();
   };
   const groups = MENU[user.role];
-  const allowed = route.page === 'home' || EXTRA.includes(route.page) || (PAGES[route.page] && (!NEEDS[route.page] || can(user.role, NEEDS[route.page])));
-  const Page = route.page === 'home' ? HOMES[user.role] : PAGES[route.page];
-  const current = route.page === 'batches' ? 'inventory' : route.page;
+  const pageName = isAuthPage ? 'home' : route.page;
+  const allowed = pageName === 'home' || EXTRA.includes(route.page) || (PAGES[route.page] && (!NEEDS[route.page] || can(user.role, NEEDS[route.page])));
+  const Page = pageName === 'home' ? HOMES[user.role] : PAGES[route.page];
+  const current = pageName === 'batches' ? 'inventory' : pageName;
 
   return (
     <Session.Provider value={value}>
@@ -110,7 +115,7 @@ export default function PlatformApp({ initial }) {
           </div>
         </aside>
         {menuOpen && <button type="button" className="shade" aria-label="Close the menu" onClick={() => setMenuOpen(false)} />}
-        <main className="content" key={`${route.page}/${route.param || ''}`}>
+        <main className="content" key={`${pageName}/${route.param || ''}`}>
           <Suspense fallback={<p className="muted">Loading…</p>}>
             {allowed ? <Page param={route.param} query={route.query} navigate={navigate} /> : <div className="empty"><h1>Page not found</h1><p className="muted">It does not exist, or your role may not open it.</p><a className="btn btn-secondary" href="#/">To the dashboard</a></div>}
           </Suspense>
